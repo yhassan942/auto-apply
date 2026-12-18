@@ -41,6 +41,15 @@ def a_computer_the_browser_can_open_on(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def memory_the_tests_do_not_depend_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """How many windows a batch opens hangs on this computer's free memory: in a test it is not read, so a busy computer
+    does not open fewer windows than the test expects. A test of that rule scripts its own."""
+    from aihawk import session
+
+    monkeypatch.setattr(session, "free_memory_mb", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def no_posting_check_over_the_network(monkeypatch: pytest.MonkeyPatch) -> None:
     """An application first asks the posting's own site whether it has closed: in a test no site is asked, and every posting is
     open, unless a test says one is closed. liveness's own tests make their requests through a scripted transport."""

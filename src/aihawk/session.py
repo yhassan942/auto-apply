@@ -49,6 +49,8 @@ WIDE = 100
 # How many postings on a sign-in site are looked up at once on their employer's own board, before a round is scored.
 WALL_CHECKS_AT_ONCE = 8
 # The statuses of postings not in the person's list: waiting to be read, or set aside before they were.
+# How many postings one read of the library brings the descriptions of: this round's and the next ones'.
+READ_AHEAD = 1000
 TOO_SENIOR = "too_senior"
 SET_ASIDE = ("closed", "walled", DUPLICATE, CAPPED, TOO_SENIOR)
 NOT_LISTED = ("new", "passed_over", *SET_ASIDE)
@@ -384,10 +386,17 @@ class Session:
     async def _within_reach(self, batch: list[Stored], log: Log) -> list[Job]:
         """The round's jobs with their descriptions, read from this computer and kept, less those whose description asks
         for more experience than the person has."""
-        texts = await asyncio.to_thread(self.library.descriptions, [item.job.url for item in batch])
-        for item, text in zip(batch, texts, strict=True):
-            self.store.set_description(item.job.id, text)
-        by_id = {item.job.id: text for item, text in zip(batch, texts, strict=True)}
+        by_id = {item.job.id: item.job.description for item in batch if item.job.description}
+        if missing := [item for item in batch if item.job.id not in by_id]:
+            # One read of the library scans all of it, about as long for a thousand postings as for one: the next rounds' are
+            # read with this one's and kept, so a round reads the library only when it reaches postings not read yet.
+            ahead = [item for item in self.store.with_status("new") if not item.job.description and item.job.id not in by_id]
+            wanted = list({item.job.id: item for item in [*missing, *ahead][:READ_AHEAD]}.values())
+            texts = await asyncio.to_thread(self.library.descriptions, [item.job.url for item in wanted])
+            for item, text in zip(wanted, texts, strict=True):
+                self.store.set_description(item.job.id, text)
+            by_id |= {item.job.id: text for item, text in zip(wanted, texts, strict=True)}
+            by_id |= {item.job.id: "" for item in missing if item.job.id not in by_id}
         kept = self._drop_above_level(batch, by_id, log)
         return [replace(item.job, description=by_id[item.job.id]) for item in kept]
 

@@ -329,3 +329,23 @@ def test_no_application_starts_once_the_daily_budget_is_spent(tmp_path: Path, mo
     assert asyncio.run(session.send(session.store.all(), said.append, lambda *_: None, lambda *_: None)) == []
     assert started == []
     assert said == ["Today's applications have cost 1.05 $, the daily budget: the 2 left wait for tomorrow."]
+
+
+def test_one_read_of_the_library_brings_the_descriptions_of_the_next_rounds_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = session_with(tmp_path, session_module.WIDE * 2)
+    reads: list[int] = []
+
+    def described(urls: list[str]) -> list[str]:
+        reads.append(len(urls))
+        return ["Build things" for _ in urls]
+
+    monkeypatch.setattr(session.library, "descriptions", described)
+
+    async def scripted(client: Any, model: str, cv: str, jobs: list[Job], asked: str, why: Any) -> list[Any]:
+        assert all(job.description == "Build things" for job in jobs)
+        return [Fit(0.5, (), ()) for _ in jobs]
+
+    monkeypatch.setattr(session_module, "fits", scripted)
+    assert asyncio.run(session.read(lambda line: None)) == session_module.WIDE
+    assert asyncio.run(session.read(lambda line: None)) == session_module.WIDE
+    assert reads == [session_module.WIDE * 2]

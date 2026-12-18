@@ -11,12 +11,12 @@ added, moved or removed.
 | `src/aihawk/plugins/` | One Markdown file per job site (Workday, Greenhouse, Lever...): what the form-filling model is told about that site's forms. |
 | `src/aihawk/templates/` | `resume.tex`, the LaTeX template tailored resumes are typeset with. |
 | `tests/` | The automated tests, one file per area (`test_jobs.py` for the search, `test_tui.py` for the screens...). `fakes.py` holds the scripted model and browser the tests use instead of the network. |
-| `docker/` | Everything for running AIHawk in Linux on a Mac: the image (`Dockerfile`), the container settings (`compose.yml`), what starts inside it (`entrypoint.sh`) and the launcher you run (`start.sh`). |
+| `docker/` | Everything for running AIHawk in Linux, on a Mac or Windows: the image (`Dockerfile`), the container settings (`compose.yml`), what starts inside it (`entrypoint.sh`) and the launcher you run (`start.sh` on a Mac or Linux, `start.ps1` on Windows). |
 | `docs/` | Documentation: this map, settings (`configuration.md`), job sites (`sites.md`), job data sources (`data-sources.md`) and site plugins (`plugins.md`). |
 | `pipeline/` | The upstream project's job-database builder. It runs on GitHub every five hours and publishes the shared job list AIHawk downloads. Not run on your Mac. |
 | `assets/` | Images for the README. |
 | `.github/` | The upstream project's GitHub workflows and templates. |
-| `run.sh`, `run.ps1` | The upstream project's one-line installers. They install the **upstream** AIHawk from GitHub, not this copy; use `docker/start.sh` instead. |
+| `run.sh`, `run.ps1` | The upstream project's one-line installers. They install the **upstream** AIHawk from GitHub, not this copy; use `docker/start.sh` (or `docker\start.ps1` on Windows) instead. |
 | `pyproject.toml` | The Python package: its dependencies and the `aihawk` and `aihawk-batch` commands. |
 
 ## Your data (never in this repository)

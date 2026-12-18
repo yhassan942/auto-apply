@@ -1,2 +1,4 @@
 * text=auto eol=lf
 *.pdf binary
+# PowerShell on Windows reads either, but Windows editors expect these with Windows line endings.
+*.ps1 text eol=crlf

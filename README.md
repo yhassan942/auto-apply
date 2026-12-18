@@ -23,13 +23,19 @@
 
 ## This copy
 
-This is a working copy adapted to run on a Mac through Docker. To start it, open Docker Desktop and run:
+This is a working copy adapted to run through Docker, on a Mac, Windows or Linux. To start it, open Docker Desktop and run:
 
 ```bash
 docker/start.sh /resumes/resume.pdf
 ```
 
-(`/resumes` is your Mac's `~/Documents` folder; add `AIHAWK_DRY_RUN=1` in front to fill forms without sending them.)
+On Windows, with Docker Desktop, in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File docker\start.ps1 /resumes/resume.pdf
+```
+
+(`/resumes` is your Documents folder; on a Mac add `AIHAWK_DRY_RUN=1` in front, or on Windows run `$env:AIHAWK_DRY_RUN=1` first, to fill forms without sending them.)
 Watch the browser at http://localhost:6080. [docs/FOLDERS.md](docs/FOLDERS.md) maps what lives where, including your own
 data in `~/.aihawk/`.
 
