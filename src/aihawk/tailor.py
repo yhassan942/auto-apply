@@ -23,6 +23,14 @@ from aihawk.store import Fit
 from aihawk.text import plain_everywhere
 
 MAX_PASSES = 3
+# How much of the person's master profile (more true facts than the CV holds) a rewrite reads.
+FACTS_CHARS = 12_000
+# Words that read as generated, which a tailored resume never uses.
+GENERATED_WORDS = re.compile(
+    r"\b(spearhead\w*|leverag\w*|utiliz\w*|robust|seamless\w*|cutting-edge|dynamic|passionate|results-driven|synerg\w*)\b", re.IGNORECASE
+)
+# A run of this many words copied from the posting gives the tailoring away to a reader.
+COPIED_RUN = 5
 # A tailored resume this sure a fit is not rewritten again.
 GOOD_ENOUGH = 0.85
 
@@ -59,8 +67,22 @@ You tailor a resume to one job posting. The resume is the candidate's own and th
 
 You may:
 - reorder the bullets of each job, the skills, the projects and the other parts, most relevant to the posting first;
-- leave out bullets, skills and projects that do nothing for this posting;
-- rephrase a bullet, the headline and the summary, using the posting's words where the resume states the same thing.
+- leave out bullets, skills and projects that do nothing for this posting, keeping at least two bullets for each job;
+- rephrase a bullet, the headline and the summary, using the posting's words where the resume states the same thing;
+- use a fact from <more_facts> when it fits this posting better than one on the resume: those are true too.
+
+Write it the way the candidate would, so a recruiter reading for ten seconds sees the fit and not a matching tool:
+- Use the posting's exact term for a skill the resume shows ("AWS" when the posting says AWS), and where the candidate did the
+  thing under another name, rename it to the posting's term on that real evidence (FastAPI endpoints are REST APIs). Copy
+  terms, never sentences: no five words in a row from the posting.
+- Every bullet says what was done, the result (a number from the resume or facts whenever there is one, else a concrete
+  outcome or scope, never an invented or vague one) and how (the tools). A strong verb first, one or two lines.
+- At most two keywords added to one bullet, each doing a job in its sentence; no trailing lists of tools. Skills not worked
+  into a bullet go in the skills lines, the posting's most important first, not in the posting's order or groups.
+- The summary: two or three lines, 40 to 60 words, who the candidate is and the posting's five most important skills inside
+  real claims from the resume. No company name, no objective, no adjectives about work ethic, no echo of the posting.
+- Plain words. Never: spearheaded, leveraged, utilized, robust, seamless, cutting-edge, dynamic, passionate, results-driven,
+  synergy. Do not start two bullets with the same verb. Past tense for past jobs, present for a current one.
 
 You must not:
 - add any skill, tool, technology, number, employer, title, date, degree, certification or achievement the resume does not state;
@@ -168,6 +190,10 @@ def _same(text: str) -> str:
     return _SEPARATOR.sub(" - ", _normal(text))
 
 
+def _project(entry: dict[str, Any]) -> str:
+    return _same(str(entry.get("name", "")).split("|", 1)[0])
+
+
 def _key(entry: dict[str, Any], names: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(_same(str(entry.get(name, ""))) for name in names)
 
@@ -176,13 +202,33 @@ JOB_KEY = ("title", "company", "location", "dates")
 SCHOOL_KEY = ("degree", "school", "dates")
 
 
-def new_claims(base: dict[str, Any], draft: dict[str, Any], cv: str, missing: tuple[str, ...] = ()) -> list[str]:
+def in_cv_order(base: dict[str, Any], draft: dict[str, Any]) -> dict[str, Any]:
+    """The draft with its jobs as the CV lists them, newest first, each once: an order or a repeat is put right, not refused,
+    since nothing in it is untrue. A job the CV does not list stays where it was, for the check to refuse."""
+    order = [_key(entry, JOB_KEY) for entry in base.get("experience", [])]
+    seen: set[tuple[str, ...]] = set()
+    kept = []
+    for entry in draft.get("experience", []):
+        key = _key(entry, JOB_KEY)
+        if key in order and key in seen:
+            continue
+        seen.add(key)
+        kept.append(entry)
+    known = sorted((entry for entry in kept if _key(entry, JOB_KEY) in order), key=lambda entry: order.index(_key(entry, JOB_KEY)))
+    return {**draft, "experience": known + [entry for entry in kept if _key(entry, JOB_KEY) not in order]}
+
+
+def new_claims(
+    base: dict[str, Any], draft: dict[str, Any], cv: str, missing: tuple[str, ...] = (), facts: str = "", posting: str = "", title: str = "",
+) -> list[str]:
     """Each thing the draft states that the CV does not, in words the next draft is told; empty when it claims nothing new.
 
     It holds the draft to the base for what must not change (the name, the contacts, each job's title, company, place and dates,
     each school), and to the CV's own text for what it rephrases: every skill, every number, every word that names something
-    (a tool, a product, an acronym), and every keyword the posting asked for that the fit found missing."""
-    source = _normal(cv)
+    (a tool, a product, an acronym), and every keyword the posting asked for that the fit found missing. The person's master
+    profile (`facts`) is as true as the CV. With the `posting`, a run of COPIED_RUN words lifted from it is refused too, and
+    so is a word that reads as generated (GENERATED_WORDS)."""
+    source = _normal(cv + "\n" + facts)
     claims: list[str] = []
     if _normal(draft.get("name", "")) != _normal(base.get("name", "")):
         claims.append("the name was changed")
@@ -195,8 +241,10 @@ def new_claims(base: dict[str, Any], draft: dict[str, Any], cv: str, missing: tu
         claims += [f"a {what} was left out: {' · '.join(filter(None, key))}" for key in sorted(kept - given)]
         listed = [_key(entry, names) for entry in draft.get(part, [])]
         claims += [f"a {what} was listed twice: {' · '.join(filter(None, key))}" for key in sorted({key for key in listed if listed.count(key) > 1})]
-    base_projects = {_same(entry.get("name", "")) for entry in base.get("projects", [])}
-    claims += [f"a project the CV does not list: {entry.get('name', '')}" for entry in draft.get("projects", []) if _same(entry.get("name", "")) not in base_projects]
+    # A project is known by its name, not the tools listed after it ("RU Pickups | React Native, Python"): those are checked
+    # word by word below, like any other text.
+    base_projects = {_project(entry) for entry in base.get("projects", [])}
+    claims += [f"a project the CV does not list: {entry.get('name', '')}" for entry in draft.get("projects", []) if _project(entry) not in base_projects]
     claims += [f"the skill {skill!r}, which the CV does not state" for skill in draft.get("skills", []) for skill in skill_items(skill) if not stated(skill, source)]
     # Jobs stay in the CV's order, newest first as a resume is read: a tailored one may not put an older job on top.
     order = [_key(entry, JOB_KEY) for entry in base.get("experience", [])]
@@ -209,13 +257,16 @@ def new_claims(base: dict[str, Any], draft: dict[str, Any], cv: str, missing: tu
         own = by_job.get(_key(entry, JOB_KEY))
         if own is None:
             continue
-        moved = sorted(_numbers("\n".join(entry.get("bullets", []))) - own)
+        moved = sorted(_numbers("\n".join(entry.get("bullets", []))) - own - _numbers(facts))
         claims += [f"the number {number} under {entry.get('company', '')}, where the CV does not give it" for number in moved]
     text = "\n".join(prose(draft))
-    cv_numbers = _numbers(cv)
+    cv_numbers = _numbers(cv) | _numbers(facts)
     claims += [f"the number {number}, which the CV does not state" for number in sorted(_numbers(text) - cv_numbers)]
     for word, starts in _words(text):
         if _NUMBER.fullmatch(word) or stated(word, source):
+            continue
+        # "Git-based", "AWS-hosted": a name the CV states, joined to a plain word.
+        if "-" in word and all(stated(part, source) or part.islower() for part in word.split("-") if part) and any(stated(part, source) for part in word.split("-") if part):
             continue
         if word.lower() in _ROLE_WORDS:
             continue
@@ -228,7 +279,35 @@ def new_claims(base: dict[str, Any], draft: dict[str, Any], cv: str, missing: tu
         for keyword in missing
         if stated(keyword, named) and not stated(keyword, source) and not any(f"{keyword!r}" in claim for claim in claims)
     ]
+    written = "\n".join([*prose(draft), *draft.get("skills", [])])
+    claims += [f"{word!r}, a word that reads as generated: say it plainly" for word in dict.fromkeys(match.group() for match in GENERATED_WORDS.finditer(written))]
+    claims += [f"{run!r} is copied from the posting: use its terms, not its sentences" for run in copied_runs(written, posting, f"{cv}\n{facts}\n{title}")]
     return list(dict.fromkeys(claims))
+
+
+def copied_runs(text: str, posting: str, own: str = "", size: int = COPIED_RUN) -> list[str]:
+    """The runs of `size` words or more that `text` takes from the posting and the person's own texts do not already say, each
+    once and longest first: what makes a tailored resume read as pasted."""
+    if not posting.strip():
+        return []
+
+    def grams(words: list[str]) -> set[tuple[str, ...]]:
+        return {tuple(words[at : at + size]) for at in range(len(words) - size + 1)}
+
+    tokens = lambda value: re.findall(r"[a-z0-9+#./]+", value.lower())
+    lifted = grams(tokens(posting)) - grams(tokens(own))
+    words = tokens(text)
+    runs, at = [], 0
+    while at <= len(words) - size:
+        if tuple(words[at : at + size]) in lifted:
+            end = at + size
+            while end < len(words) and tuple(words[end - size + 1 : end + 1]) in lifted:
+                end += 1
+            runs.append(" ".join(words[at:end]))
+            at = end
+        else:
+            at += 1
+    return sorted(dict.fromkeys(runs), key=len, reverse=True)
 
 
 def plain_text(resume: dict[str, Any]) -> str:
@@ -292,9 +371,10 @@ async def base_resume(client: Gateway, model: str, cv: str, kept: Path) -> dict[
 # The rewrite.
 
 
-def rewrite_prompt(base: dict[str, Any], job: Job, fit: Fit | None, refused: list[str]) -> str:
+def rewrite_prompt(base: dict[str, Any], job: Job, fit: Fit | None, refused: list[str], facts: str = "") -> str:
     parts = [
         f"<resume>\n{json.dumps(base, ensure_ascii=False, indent=1)}\n</resume>",
+        *([f"<more_facts>\n{facts[:FACTS_CHARS]}\n</more_facts>"] if facts.strip() else []),
         f"<posting>\n{job.title} at {job.company}. Location: {job.location}\n\n{job.description[:DESCRIPTION_CHARS]}\n</posting>",
     ]
     if fit is not None:
@@ -303,13 +383,13 @@ def rewrite_prompt(base: dict[str, Any], job: Job, fit: Fit | None, refused: lis
             + ".\nWhat it asks for that the resume does not show, which stays out: " + (", ".join(fit.missing) or "none named") + "."
         )
     if refused:
-        parts.append("Your last draft was refused for stating what the resume does not. Leave these out:\n" + "\n".join(f"- {claim}" for claim in refused))
+        parts.append("Your last draft was refused for these. Fix every one:\n" + "\n".join(f"- {claim}" for claim in refused))
     return "\n\n".join(parts)
 
 
 async def tailor(
     client: Gateway, model: str, decision_model: str, cv: str, base: dict[str, Any], job: Job, fit: Fit | None, asked: str,
-    why: Callable[[str], None] = lambda reason: None, passes: int = MAX_PASSES,
+    why: Callable[[str], None] = lambda reason: None, passes: int = MAX_PASSES, facts: str = "",
 ) -> Tailored:
     """The base rewritten for `job` in at most `passes` drafts, each checked against the CV and scored again; the best that passed,
     else the base with the fit it had."""
@@ -320,10 +400,12 @@ async def tailor(
     drafts = 0
     for drafts in range(1, passes + 1):
         # Written for the person: never an em dash, whatever the model wrote.
-        draft = plain_everywhere(await structured(client, model, REWRITE_SYSTEM, rewrite_prompt(base, job, standing, told), "tailored_resume", RESUME_SCHEMA))
+        draft = plain_everywhere(await structured(client, model, REWRITE_SYSTEM, rewrite_prompt(base, job, standing, told, facts), "tailored_resume", RESUME_SCHEMA))
+        draft = in_cv_order(plain_everywhere(base), draft)
         # Held to the base as the draft is written (plain_everywhere turns "Sep 2025 – Present" into "Sep 2025, Present"), or
         # every job, date and project would read as changed.
-        claims = new_claims(plain_everywhere(base), draft, cv, fit.missing if fit else ())
+        # The role's own title is the candidate's to name (a headline of "Java Developer"), so it is not copying.
+        claims = new_claims(plain_everywhere(base), draft, cv, fit.missing if fit else (), facts, job.description, title=job.title)
         if claims:
             refused += claims
             told = claims

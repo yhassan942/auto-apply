@@ -49,6 +49,8 @@ WIDE = 100
 # How many postings on a sign-in site are looked up at once on their employer's own board, before a round is scored.
 WALL_CHECKS_AT_ONCE = 8
 # The statuses of postings not in the person's list: waiting to be read, or set aside before they were.
+# The file of true facts beyond the CV that tailoring may draw on, beside the settings.
+MASTER_PROFILE = "master_profile.md"
 # With tailor_every_application: how many of the next jobs have their resumes tailored ahead, and how many at once.
 TAILOR_AHEAD = 3
 TAILOR_AT_ONCE = 2
@@ -468,7 +470,7 @@ class Session:
         if fit is None:
             (judged,) = await fits(self.client, self.config.decision_model, cv, [job], asked, log)
             fit = judged if isinstance(judged, Fit) else None
-        made = await tailor(self.client, self.config.model, self.config.decision_model, cv, base, job, fit, asked, log)
+        made = await tailor(self.client, self.config.model, self.config.decision_model, cv, base, job, fit, asked, log, facts=self.master_profile())
         name = safe_name(base.get("name") or "") or "resume"
         # On one page, always: what is kept is the resume as the page shows it, with any line that had to go for it left out.
         page = await asyncio.to_thread(
@@ -634,6 +636,12 @@ class Session:
         if outcome.status in SUBMITTED:
             await self.outreach(item)
         return outcome
+
+    def master_profile(self) -> str:
+        """The person's master profile, master_profile.md beside the settings: true facts the CV leaves out (other bullets,
+        numbers, tools, projects), which a tailored resume may use. Empty when there is none."""
+        kept = self.workspace / MASTER_PROFILE
+        return kept.read_text(encoding="utf-8-sig") if kept.is_file() else ""
 
     def tailor_soon(self, items: list[Stored]) -> None:
         """With tailor_every_application, the resumes of the next jobs to go (the first TAILOR_AHEAD of `items`) tailored in the

@@ -115,3 +115,7 @@ What the forms are told about you beyond the CV (email, phone, location, links, 
 | `filters.countries` | empty | Countries. A posting in one of them passes. With `locations`, a posting that names one of those places passes only if its country is empty or one of these. |
 | `filters.cities` | empty | Cities. A posting whose location names one ranks higher; others are not left out. |
 | `filters.plan` | empty | The title plan, with `nodes` and `arcs`. Each node has an `id`, a `weight` and `forms`, the wordings with their weights; a node of weight 0 only conditions the arcs. Each arc has `when` or `unless` (a node or a phrase in the title) and `then`, a list of `target` and `multiplier`; the target `*` is the whole title. Empty: the plan is `filters.include`. |
+
+## Master profile
+
+A file named `master_profile.md` beside `aihawk.yaml` holds true facts your CV leaves out: other bullets, numbers, tools, projects, and how you want to come across. A tailored resume may use any of them, and the check that refuses an invented line accepts them as true. Job titles, employers and dates still come from your CV only.

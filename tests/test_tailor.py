@@ -155,7 +155,7 @@ def test_a_refused_draft_is_told_to_the_next_and_the_first_good_fit_ends_the_pas
     assert made.resume == CLEAN and made.fit is not None and made.fit.certainty == 0.9 and made.drafts == 2 and not made.base
     assert any("Kubernetes" in claim for claim in made.refused)
     second = gateway.asked("tailored_resume")[1]["messages"][1]["content"]
-    assert "Leave these out" in second and "Kubernetes" in second
+    assert "Fix every one" in second and "Kubernetes" in second
     # The tailored resume is what the decision model scored, not the CV.
     assert "Built Django REST APIs in Python" in gateway.asked("fit_verdicts")[0]["messages"][1]["content"]
 
@@ -354,3 +354,37 @@ def test_jobs_keep_the_cv_s_order() -> None:
             {"title": "Intern", "company": "Beta", "location": "", "dates": "2024", "bullets": ["Built."]}]
     base = {"name": "Jane Roe", "contact": {}, "experience": jobs, "education": [], "projects": [], "skills": []}
     assert new_claims(base, {**base, "experience": jobs[::-1]}, cv) == ["the jobs were put in another order: keep them as the CV lists them"]
+
+
+def test_copied_runs_generated_words_and_the_master_profile() -> None:
+    from aihawk.tailor import copied_runs, new_claims
+
+    posting = "You will design and build scalable backend services for millions of riders using Java and AWS."
+    assert copied_runs("Designed and built scalable backend services for millions of riders in Java.", posting) == [
+        "scalable backend services for millions of riders"
+    ]
+    # Words the person's own CV already says are theirs, whatever the posting says too.
+    assert copied_runs("Built scalable backend services for millions of riders.", posting, own="scalable backend services for millions of riders") == []
+    assert copied_runs("anything", "") == []
+    cv = "Jane Roe\nAcme | Engineer | 2025\n- Built APIs in Python."
+    job = {"title": "Engineer", "company": "Acme", "location": "", "dates": "2025", "bullets": ["Built APIs in Python."]}
+    base = {"name": "Jane Roe", "contact": {}, "experience": [job], "education": [], "projects": [], "skills": []}
+    buzz = {**base, "experience": [{**job, "bullets": ["Leveraged Python to build robust APIs."]}]}
+    claims = new_claims(base, buzz, cv)
+    assert any("'Leveraged'" in claim for claim in claims) and any("'robust'" in claim for claim in claims)
+    # A fact in the master profile is as true as the CV: its skill and its number may go on.
+    more = {**base, "skills": ["Docker"], "experience": [{**job, "bullets": ["Built APIs in Python for 40 users."]}]}
+    assert new_claims(base, more, cv) != []
+    assert new_claims(base, more, cv, facts="Used Docker at Acme. The APIs served 40 users.") == []
+
+
+def test_a_draft_s_jobs_are_put_back_in_the_cv_s_order_each_once() -> None:
+    from aihawk.tailor import in_cv_order, new_claims
+
+    jobs = [{"title": "Engineer", "company": "Acme", "location": "", "dates": "2025", "bullets": ["Built Git hooks."]},
+            {"title": "Intern", "company": "Beta", "location": "", "dates": "2024", "bullets": ["Built."]}]
+    base = {"name": "Jane Roe", "contact": {}, "experience": jobs, "education": [], "projects": [], "skills": []}
+    draft = {**base, "experience": [jobs[1], jobs[0], jobs[1]]}
+    assert in_cv_order(base, draft)["experience"] == jobs
+    hyphen = {**base, "experience": [{**jobs[0], "bullets": ["Built Git-based hooks."]}, jobs[1]]}
+    assert new_claims(base, hyphen, "Jane Roe\nAcme | Engineer | 2025\n- Built Git hooks.\nBeta | Intern | 2024\n- Built.") == []
