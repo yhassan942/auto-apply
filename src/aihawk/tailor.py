@@ -99,6 +99,9 @@ _TECHNICAL = re.compile(r"\d|[+#]|^.\w*[A-Z]|[A-Z].*[./&]|[./&].*[A-Z]")
 _SENTENCES = re.compile(r"(?<=[.!?;:])\s+")
 # Words a sentence may capitalize anywhere without naming anything.
 _PLAIN_CAPITALS = frozenset({"i", "a", "an", "the", "and", "or", "of", "in", "on", "for", "to", "with"})
+# Plain words for a role, which a posting's title may put in capitals ("Java Developer"): what someone who builds software is
+# called, not a tool, product or employer the CV would have to name.
+_ROLE_WORDS = frozenset({"developer", "developers", "engineer", "engineers", "programmer", "engineering", "development", "software", "full-stack", "backend", "frontend", "back-end", "front-end"})
 
 
 def _normal(text: str) -> str:
@@ -139,8 +142,34 @@ def prose(resume: dict[str, Any]) -> list[str]:
     return [line for line in lines if line.strip()]
 
 
+def skill_items(line: str) -> list[str]:
+    """The skills a skills line names, each on its own: "Languages: Java, Python (3.12), C/C++" is Java, Python (3.12) and C/C++,
+    so a line put in another order, or under its CV heading, states nothing new. A comma inside brackets does not split."""
+    named = line.split(":", 1)[1] if ":" in line else line
+    items, depth, word = [], 0, ""
+    for char in named:
+        depth += {"(": 1, "[": 1, ")": -1, "]": -1}.get(char, 0)
+        if char in ",;" and depth == 0:
+            items.append(word)
+            word = ""
+        else:
+            word += char
+    items.append(word)
+    return [item.strip() for item in items if item.strip()]
+
+
+# A dash of any kind, or the comma plain_everywhere writes for one, between parts of a name or dates: "Sep 2025 – Present",
+# "Sep 2025 - Present" and "Sep 2025, Present" are the same dates, "ClipForge — Live Stream Clipping Tool" the same project.
+_SEPARATOR = re.compile(r"\s*[-–—,]\s*")
+
+
+def _same(text: str) -> str:
+    """A name or dates as compared: lower case, one space, any dash or comma between parts as one."""
+    return _SEPARATOR.sub(" - ", _normal(text))
+
+
 def _key(entry: dict[str, Any], names: tuple[str, ...]) -> tuple[str, ...]:
-    return tuple(_normal(str(entry.get(name, ""))) for name in names)
+    return tuple(_same(str(entry.get(name, ""))) for name in names)
 
 
 JOB_KEY = ("title", "company", "location", "dates")
@@ -166,14 +195,29 @@ def new_claims(base: dict[str, Any], draft: dict[str, Any], cv: str, missing: tu
         claims += [f"a {what} was left out: {' · '.join(filter(None, key))}" for key in sorted(kept - given)]
         listed = [_key(entry, names) for entry in draft.get(part, [])]
         claims += [f"a {what} was listed twice: {' · '.join(filter(None, key))}" for key in sorted({key for key in listed if listed.count(key) > 1})]
-    base_projects = {_normal(entry.get("name", "")) for entry in base.get("projects", [])}
-    claims += [f"a project the CV does not list: {entry.get('name', '')}" for entry in draft.get("projects", []) if _normal(entry.get("name", "")) not in base_projects]
-    claims += [f"the skill {skill!r}, which the CV does not state" for skill in draft.get("skills", []) if not stated(skill, source)]
+    base_projects = {_same(entry.get("name", "")) for entry in base.get("projects", [])}
+    claims += [f"a project the CV does not list: {entry.get('name', '')}" for entry in draft.get("projects", []) if _same(entry.get("name", "")) not in base_projects]
+    claims += [f"the skill {skill!r}, which the CV does not state" for skill in draft.get("skills", []) for skill in skill_items(skill) if not stated(skill, source)]
+    # Jobs stay in the CV's order, newest first as a resume is read: a tailored one may not put an older job on top.
+    order = [_key(entry, JOB_KEY) for entry in base.get("experience", [])]
+    given_order = [key for key in (_key(entry, JOB_KEY) for entry in draft.get("experience", [])) if key in order]
+    if given_order != sorted(given_order, key=order.index):
+        claims.append("the jobs were put in another order: keep them as the CV lists them")
+    # A job's numbers are its own: "40%" from one job is not said of another, even though the CV states it.
+    by_job = {_key(entry, JOB_KEY): _numbers("\n".join(entry.get("bullets", []))) for entry in base.get("experience", [])}
+    for entry in draft.get("experience", []):
+        own = by_job.get(_key(entry, JOB_KEY))
+        if own is None:
+            continue
+        moved = sorted(_numbers("\n".join(entry.get("bullets", []))) - own)
+        claims += [f"the number {number} under {entry.get('company', '')}, where the CV does not give it" for number in moved]
     text = "\n".join(prose(draft))
     cv_numbers = _numbers(cv)
     claims += [f"the number {number}, which the CV does not state" for number in sorted(_numbers(text) - cv_numbers)]
     for word, starts in _words(text):
         if _NUMBER.fullmatch(word) or stated(word, source):
+            continue
+        if word.lower() in _ROLE_WORDS:
             continue
         names_something = _TECHNICAL.search(word) is not None or (word[:1].isupper() and not starts and word.lower() not in _PLAIN_CAPITALS)
         if names_something:
@@ -277,7 +321,9 @@ async def tailor(
     for drafts in range(1, passes + 1):
         # Written for the person: never an em dash, whatever the model wrote.
         draft = plain_everywhere(await structured(client, model, REWRITE_SYSTEM, rewrite_prompt(base, job, standing, told), "tailored_resume", RESUME_SCHEMA))
-        claims = new_claims(base, draft, cv, fit.missing if fit else ())
+        # Held to the base as the draft is written (plain_everywhere turns "Sep 2025 – Present" into "Sep 2025, Present"), or
+        # every job, date and project would read as changed.
+        claims = new_claims(plain_everywhere(base), draft, cv, fit.missing if fit else ())
         if claims:
             refused += claims
             told = claims

@@ -316,3 +316,41 @@ def test_when_the_base_stands_the_own_cv_goes(tmp_path: Path, monkeypatch: pytes
     session.close()
 
 
+
+
+def test_dash_styles_grouped_skills_and_role_words_state_nothing_new() -> None:
+    from aihawk.tailor import new_claims, skill_items
+
+    cv = "Jane Roe\nAcme Inc | Engineer | Sep 2025 – Present\nClipForge — Clip tool\nLanguages: Python, Java, C/C++\nBuilt APIs in Python."
+    base = {"name": "Jane Roe", "contact": {}, "experience": [{"title": "Engineer", "company": "Acme Inc", "location": "", "dates": "Sep 2025 – Present", "bullets": ["Built APIs in Python."]}],
+            "education": [], "projects": [{"name": "ClipForge — Clip tool", "bullets": []}], "skills": ["Languages: Python, Java, C/C++"]}
+    draft = {"name": "Jane Roe", "contact": {}, "experience": [{"title": "Engineer", "company": "Acme Inc", "location": "", "dates": "Sep 2025 - Present", "bullets": ["As a Java Developer, built APIs in Python."]}],
+             "education": [], "projects": [{"name": "ClipForge, Clip tool", "bullets": []}], "skills": ["Languages: Java, C/C++, Python"]}
+    assert new_claims(base, draft, cv) == []
+    assert skill_items("Cloud: AWS (S3, IAM), Git") == ["AWS (S3, IAM)", "Git"]
+    # What is new is still refused: a skill, and a changed date.
+    worse = {**draft, "skills": ["Languages: Python, Rust"], "experience": [{**draft["experience"][0], "dates": "Sep 2024 - Present"}]}
+    claims = new_claims(base, worse, cv)
+    assert any("'Rust'" in claim for claim in claims) and any("sep 2024" in claim for claim in claims)
+
+
+def test_a_number_from_one_job_is_not_said_of_another() -> None:
+    from aihawk.tailor import new_claims
+
+    cv = "Jane Roe\nAcme | Engineer | 2025\n- Cut costs by 40%.\nBeta | Intern | 2024\n- Built tools."
+    jobs = [{"title": "Engineer", "company": "Acme", "location": "", "dates": "2025", "bullets": ["Cut costs by 40%."]},
+            {"title": "Intern", "company": "Beta", "location": "", "dates": "2024", "bullets": ["Built tools."]}]
+    base = {"name": "Jane Roe", "contact": {}, "experience": jobs, "education": [], "projects": [], "skills": []}
+    moved = {**base, "experience": [jobs[0], {**jobs[1], "bullets": ["Built tools that cut costs by 40%."]}]}
+    assert new_claims(base, moved, cv) == ["the number 40 under Beta, where the CV does not give it"]
+    assert new_claims(base, base, cv) == []
+
+
+def test_jobs_keep_the_cv_s_order() -> None:
+    from aihawk.tailor import new_claims
+
+    cv = "Jane Roe\nAcme | Engineer | 2025\n- Built.\nBeta | Intern | 2024\n- Built."
+    jobs = [{"title": "Engineer", "company": "Acme", "location": "", "dates": "2025", "bullets": ["Built."]},
+            {"title": "Intern", "company": "Beta", "location": "", "dates": "2024", "bullets": ["Built."]}]
+    base = {"name": "Jane Roe", "contact": {}, "experience": jobs, "education": [], "projects": [], "skills": []}
+    assert new_claims(base, {**base, "experience": jobs[::-1]}, cv) == ["the jobs were put in another order: keep them as the CV lists them"]
