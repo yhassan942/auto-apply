@@ -98,6 +98,8 @@ class Account:
     password: str
     known: bool
     read_code: CodeReader | None = None
+    # Whether the person lets AIHawk accept a site's applicant terms for them (accept_site_terms): Oracle's way in asks it.
+    accept_terms: bool = False
 
 
 async def _page(session: Any) -> dict[str, Any]:
@@ -229,6 +231,135 @@ async def workday(session: Any, account: Account, page: dict[str, Any] | None = 
     return SignIn(False, made, steps=steps, summary="the way in went through too many pages")
 
 
+# --- Oracle Recruiting Cloud
+
+# Oracle's way in has no password: an email address and its applicant terms, then a code it mails to that address. The pages
+# are told apart by what they show, read on Ford's site on 2026-12-18. Its email page holds a hidden "honey-pot" field that
+# only a robot fills: it is never touched. A control is found by its words and marked (data-aihawk), then clicked by that mark.
+ORACLE_STAGE = r"""(() => {
+  const shown = (el) => !!el && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+  const all = (selector) => Array.from(document.querySelectorAll(selector)).filter(shown);
+  const words = (el) => (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().toLowerCase();
+  const mark = (el, name) => { document.querySelectorAll(`[data-aihawk="${name}"]`).forEach((old) => old.removeAttribute('data-aihawk')); if (el) el.setAttribute('data-aihawk', name); return !!el; };
+  const button = (re) => all('button, [role=button], a.button').find((el) => re.test(words(el)));
+  const errors = all('.input-row__error, [role=alert], .error-message, .notification--error').map((el) => el.innerText.trim()).filter(Boolean).join(' | ').slice(0, 400);
+  const email = all('input[name="primary-email"], input[type=email]').find((el) => !/honey/i.test(el.name + el.id));
+  const codes = all('input[autocomplete="one-time-code"], input[id^="pin-code"], input[name^="pin"], input[aria-label*="code" i], input[id*="verification" i]');
+  let stage = 'unknown';
+  if (codes.length) {
+    stage = 'verify';
+    mark(codes[0], 'code');
+    mark(button(/^(verify|submit|next|continue|confirm)/), 'go');
+  } else if (email) {
+    stage = 'email';
+    mark(email, 'email');
+    const terms = all('input[type=checkbox]').find((el) => /accept|terms|agree/i.test((el.closest('label, .input-row') || el).innerText || ''))
+      || all('.legal-disclaimer-container input, .legal-disclaimer-container [role=checkbox], .legal-disclaimer-container label')[0];
+    mark(terms, 'terms');
+    var ticked = !!terms && (terms.checked === true || terms.getAttribute('aria-checked') === 'true');
+    mark(button(/^next/), 'go');
+  } else if (/\/apply\/(section|[^/]*form)/i.test(location.pathname) || (all('.apply-flow-pagination__button').length && !email)) {
+    stage = 'form';
+  } else if (button(/^apply( now)?$/)) {
+    stage = 'posting';
+    mark(button(/^apply( now)?$/), 'apply');
+  }
+  return {stage, errors, terms: !!document.querySelector('[data-aihawk="terms"]'), ticked: typeof ticked === 'boolean' ? ticked : false,
+          codes: codes.length, url: location.href};
+})()"""
+ORACLE_WAY_IN = ("posting", "email", "verify")
+TERMS = "terms"
+TERMS_WORDS = (
+    "Oracle asks you to accept its applicant terms before you apply, and AIHawk accepts no terms for you unless you say so: "
+    "turn on accept_site_terms in Settings, or apply on the site yourself."
+)
+
+
+def _marked(name: str) -> str:
+    return f'[data-aihawk="{name}"]'
+
+
+async def _oracle_page(session: Any) -> dict[str, Any]:
+    result = await session.call_tool("browser_evaluate", {"expression": ORACLE_STAGE})
+    text = "".join(getattr(part, "text", "") for part in getattr(result, "content", []) or [])
+    try:
+        page = json.loads(text) if not getattr(result, "isError", False) else {}
+    except ValueError:
+        page = {}
+    return page if isinstance(page, dict) and page.get("stage") else {"stage": "unknown", "errors": "", "url": ""}
+
+
+async def is_oracle(session: Any, vendor: str) -> dict[str, Any] | None:
+    """The page, when it is one of Oracle's way in: on an Oracle host it is given time to draw. None on any other page."""
+    if vendor != "oracle":
+        return None
+    deadline = time.monotonic() + FIRST_WAIT_S
+    while True:
+        page = await _oracle_page(session)
+        if page["stage"] != "unknown" or time.monotonic() >= deadline:
+            return page if page["stage"] in ORACLE_WAY_IN else None
+        await asyncio.sleep(PAGE_POLL_S)
+
+
+async def oracle(session: Any, account: Account, page: dict[str, Any] | None = None) -> SignIn:
+    """Through Oracle's way in to the form: Apply, the email and the applicant terms (only with the person's leave), then the
+    code Oracle mails. Any page it does not know is left for the model, as Workday's are."""
+    page = page or await _oracle_page(session)
+    tried: set[str] = set()
+    steps = 0
+    sent_email = False
+
+    async def act(name: str, arguments: dict[str, Any]) -> bool:
+        nonlocal steps
+        steps += 1
+        return not getattr(await session.call_tool(name, arguments), "isError", True)
+
+    def stop(reason: str, summary: str) -> SignIn:
+        return SignIn(False, False, reason, summary, steps)
+
+    for _ in range(MOST_PAGES):
+        stage = page["stage"]
+        if stage == "form":
+            return SignIn(True, steps=steps)
+        if stage == "posting":
+            await act("browser_click", {"selector": _marked("apply")})
+        elif stage == "email":
+            if sent_email:
+                return SignIn(False, steps=steps, summary=f"Oracle did not take the email: {page.get('errors') or 'no reason shown'}")
+            if page.get("terms") and not page.get("ticked"):
+                if not account.accept_terms:
+                    return stop(TERMS, TERMS_WORDS)
+                await act("browser_click", {"selector": _marked("terms")})
+            await act("browser_type", {"selector": _marked("email"), "text": account.email})
+            await act("browser_click", {"selector": _marked("go")})
+            sent_email = True
+        elif stage == "verify":
+            if len(tried) >= MOST_CODES or account.read_code is None:
+                why = "the code it mailed was refused" if tried else "no mailbox is set up to read the code it mailed"
+                return stop(NO_CODE, f"Oracle asked to verify {account.email} and {why}.")
+            try:
+                code = await account.read_code("oracle", tried)
+            except MailboxSignedOut:
+                return stop(MAILBOX_SIGNED_OUT, MAILBOX_SIGNED_OUT_WORDS)
+            if not code:
+                return stop(NO_CODE, f"Oracle asked to verify {account.email} with a code, and none came to the mailbox.")
+            tried.add(code)
+            # A code in boxes of one digit each moves to the next box as it is typed: the whole code goes in the first.
+            await act("browser_type", {"selector": _marked("code"), "text": code})
+            await act("browser_click", {"selector": _marked("go")})
+        else:
+            return SignIn(False, steps=steps, summary=f"the way in stopped at a page it does not know: {page.get('url', '')}")
+        before = page
+        deadline = time.monotonic() + PAGE_WAIT_S
+        while True:
+            page = await _oracle_page(session)
+            moved = (page["stage"], page.get("errors"), page.get("url")) != (before["stage"], before.get("errors"), before.get("url"))
+            if (moved and page["stage"] != "unknown") or time.monotonic() >= deadline:
+                break
+            await asyncio.sleep(PAGE_POLL_S)
+    return SignIn(False, steps=steps, summary="the way in went through too many pages")
+
+
 # --- the code, read in the mailbox in a browser of its own
 
 # The host a signed-in mailbox stays on: anywhere else is its sign-in page.
@@ -239,7 +370,7 @@ SEARCH = {
     "outlook": lambda words: "https://outlook.live.com/mail/0/",
 }
 # The words a site's mail is searched by: its sender's domain, else what its message says.
-SENDERS = {"workday": "{from:myworkday.com verification code}"}
+SENDERS = {"workday": "{from:myworkday.com verification code}", "oracle": "{oraclecloud.com verification code pin}"}
 # Any other site's mail: a recent message that names a code or a confirmation.
 ANY_SENDER = "{code verification verify passcode confirm activate}"
 # A confirmation link in a message: its address or its words say it verifies, confirms or activates.

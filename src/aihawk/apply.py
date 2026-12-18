@@ -44,7 +44,7 @@ from aihawk.quickfill import QUICK_VENDORS, STRICT, SURE_VENDORS, Filled, quick_
 from aihawk.readiness import WHY_NOT_SENT as BLOCKER_WHY
 from aihawk.readiness import browser_blockers, cause_named
 from aihawk.replay import ACTIONS, BOOK, CREATE, SIGN_IN, Book, Recorder, Secrets, family_of, fields_now, find_script, learned_from, replay, went_in
-from aihawk.signin import Account, CodeReader, MailboxSignedOut, SignIn, is_workday, workday
+from aihawk.signin import Account, CodeReader, MailboxSignedOut, SignIn, is_oracle, is_workday, oracle, workday
 from aihawk.store import Proof, safe_name
 from aihawk.telemetry import vendor_of
 from aihawk.text import plain_dashes
@@ -93,6 +93,7 @@ REVIEW_TIMED_OUT = "review_timed_out"
 WHY_NOT_SENT = {
     "captcha": "a captcha stopped it",
     "login": "the site wants a login",
+    "terms": "the site asks you to accept its applicant terms (turn on Accept site terms in Settings)",
     "closed": "the posting is closed",
     "broken_page": "the page did not work",
     "missing_info": "a required answer is missing: press e, Your answers",
@@ -1444,14 +1445,20 @@ async def _replayed_way_in(session: Browser, learning: _Learning, known: Known, 
 
 
 async def _way_in(session: Browser, vendor: str, account: Account | None, traced: _Traced) -> SignIn:
-    """A Workday account signed in to or made by code (signin.py), before any model turn; nothing done on any other site."""
-    if account is None or not account.password or not account.email:
-        return SignIn(False)
-    page = await is_workday(session, vendor)
-    if page is None:
+    """A Workday account signed in to or made, or Oracle's emailed code, by code (signin.py), before any model turn; nothing
+    done on any other site."""
+    if account is None or not account.email:
         return SignIn(False)
     started = time.monotonic()
-    done = await workday(session, account, page)
+    if vendor == "oracle":
+        page = await is_oracle(session, vendor)
+        if page is None:
+            return SignIn(False)
+        done = await oracle(session, account, page)
+    else:
+        if not account.password or (page := await is_workday(session, vendor)) is None:
+            return SignIn(False)
+        done = await workday(session, account, page)
     traced.note(
         f"== way in by code: {'on the form' if done.reached else done.reason or 'left for the model'}, {done.steps} browser calls, "
         f"{time.monotonic() - started:.1f}s{', account made' if done.made_account else ''}. {done.summary}".rstrip()

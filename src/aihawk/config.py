@@ -190,6 +190,8 @@ class Config:
     headless: bool = False
     # The list shows only the jobs their own site confirmed open (liveness.verdicts), not the ones it could not tell.
     verified_only: bool = False
+    # Whether AIHawk may accept a job site's applicant terms for the person, as Oracle's way in asks: off, such a job waits for them.
+    accept_site_terms: bool = False
     # The person's level and years of experience: a job above them is set aside before it is scored (level.py). "any" and
     # None leave every job in.
     level: str = "any"
@@ -643,6 +645,7 @@ def load_config(workspace: Path) -> Config:
         auto_approve=_flag(raw.get("auto_approve", False), "auto_approve"),
         headless=_flag(raw.get("headless", False), "headless"),
         verified_only=_flag(raw.get("verified_only", False), "verified_only"),
+        accept_site_terms=_flag(raw.get("accept_site_terms", False), "accept_site_terms"),
         level=_level(raw.get("level")),
         experience_years=_experience(raw.get("experience_years")),
         years_allowance=_whole(raw.get("years_allowance", YEARS_ALLOWANCE), "years_allowance", 0, 20),

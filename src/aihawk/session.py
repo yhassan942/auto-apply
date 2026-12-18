@@ -716,7 +716,7 @@ class Session:
         email = self.store.answers().get("email", "")
         password = next((line.split(":", 1)[1].strip() for line in answers.splitlines() if line.startswith("account_password:")), "")
         reader = mailbox_reader(self.config.browser_profile, self.config.workspace / "browser-mail", self.config.data_dir / "browser", provider)
-        return Account(email, password, known is not None, reader)
+        return Account(email, password, known is not None, reader, accept_terms=self.config.accept_site_terms)
 
     async def _is_closed(self, listed: str, form: str) -> bool:
         """Whether the posting is clearly closed, by the address it was listed at and by the form's when that is on another

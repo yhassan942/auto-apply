@@ -235,7 +235,7 @@ def save_setting(config: Config, name: str, value: str) -> None:
         filters["exclude"] = words
     elif name == "remote":
         filters["remote"] = value.strip().lower()
-    elif name in ("auto_approve", "headless", "strict_answers", "verified_only"):
+    elif name in ("auto_approve", "headless", "strict_answers", "verified_only", "accept_site_terms"):
         settings[name] = value.strip().lower() in ("on", "true", "yes")
     elif value.strip():
         settings[name] = int(value) if name in ("max_age_days", "max_browsers", "max_per_site") and value.strip().isdigit() else value.strip()

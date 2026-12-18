@@ -1098,6 +1098,7 @@ class AIHawk(App[None]):
             ("exclude", "Leave out", ", ".join(config.filters.exclude)),
             ("remote", "Remote jobs", REMOTE_WORDS[config.filters.remote] + " (Enter changes)"),
             ("verified_only", "Verified jobs only", "on: only jobs marked ✓, confirmed open by their site" if config.verified_only else "off: every job not known to be closed"),
+            ("accept_site_terms", "Accept site terms", "on: AIHawk accepts a site's applicant terms for you (Oracle)" if config.accept_site_terms else "off: jobs whose site asks you to accept its terms wait for you"),
             ("max_age_days", "Posted within (days)", str(config.max_age_days)),
             ("max_browsers", "Windows at once", f"{config.max_browsers} (fewer when memory is low)"),
             ("max_per_site", "Windows on one site", f"{config.max_per_site} (Ashby, Workday, Greenhouse...)"),
@@ -1146,6 +1147,10 @@ class AIHawk(App[None]):
                 self.session.change_setting("remote", remote)
                 self.say(f"Remote jobs: {REMOTE_WORDS[remote]}.")
                 search_again = True
+            elif choice == "accept_site_terms":
+                accepting = not self.session.config.accept_site_terms
+                self.session.change_setting("accept_site_terms", "on" if accepting else "off")
+                self.say("AIHawk accepts a site's applicant terms for you." if accepting else "Jobs whose site asks you to accept its terms wait for you.")
             elif choice == "verified_only":
                 verified = not self.session.config.verified_only
                 self.session.change_setting("verified_only", "on" if verified else "off")
