@@ -194,12 +194,13 @@ CREATE TABLE IF NOT EXISTS learned_answers (
 
 # new -> scored -> refused | blocked | failed | submitted | unconfirmed, or new -> passed_over when Jev gave no answer, or
 # new -> closed when the posting's page says it is gone, or new -> walled when its form wants the person's own sign-in on a
-# site walled_sites leaves to them, or new -> duplicate | capped when it repeats one already listed (repeats.py), all
+# site walled_sites leaves to them, or new -> duplicate | capped when it repeats one already listed (repeats.py), or
+# new -> too_senior when it is above the person's level (level.py), all
 # before it is scored (session._set_aside).
 # shortlisted is a status an older store may still hold, for a job waiting to be scored: see JEV_ONLY.
 SUBMITTED = ("submitted", "unconfirmed")
 # How far along a job is, for keeping one of two rows that turn out to be the same posting: a sent one is never lost.
-PROGRESS = ("new", "passed_over", "closed", "walled", "duplicate", "capped", "shortlisted", "scored", "failed", "blocked", "refused", "unconfirmed", "submitted")
+PROGRESS = ("new", "passed_over", "closed", "walled", "duplicate", "capped", "too_senior", "shortlisted", "scored", "failed", "blocked", "refused", "unconfirmed", "submitted")
 # The store's ids follow key.sql; 2 is the key that knows a Workday or SmartRecruiters posting under any of its links.
 KEY_VERSION = 2
 # 3: Jev alone scores; the jobs an older store left waiting or passed over, with no score, are new again.

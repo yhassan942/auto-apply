@@ -9,6 +9,8 @@ from typing import Any
 
 import yaml
 
+from aihawk.level import LEVELS
+
 CONFIG_FILE = "aihawk.yaml"
 # The keys a person typed in, one per provider, readable by its owner alone. A key in the provider's own variable wins.
 KEYS_FILE = "keys.yaml"
@@ -183,6 +185,10 @@ class Config:
     headless: bool = False
     # The list shows only the jobs their own site confirmed open (liveness.verdicts), not the ones it could not tell.
     verified_only: bool = False
+    # The person's level and years of experience: a job above them is set aside before it is scored (level.py). "any" and
+    # None leave every job in.
+    level: str = "any"
+    experience_years: int | None = None
     # How many browser windows apply at once, each to its own job.
     max_browsers: int = DEFAULT_MAX_BROWSERS
     # How many of them may be on one vendor's site at once: more is faster when a batch is mostly one vendor, and shows that
@@ -553,6 +559,21 @@ def remote_countries(filters: Filters) -> tuple[str, ...]:
     return ()
 
 
+def _level(value: object) -> str:
+    word = "any" if value is None else str(value).strip().lower()
+    if word not in LEVELS:
+        raise ConfigError(f"level must be one of {', '.join(LEVELS)}, not {value!r}")
+    return word
+
+
+def _experience(value: object) -> int | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 60:
+        raise ConfigError(f"experience_years must be a whole number of years, 0 or more, not {value!r}")
+    return value
+
+
 def _plan(value: object) -> Plan:
     if value is None:
         return Plan()
@@ -606,6 +627,8 @@ def load_config(workspace: Path) -> Config:
         auto_approve=_flag(raw.get("auto_approve", False), "auto_approve"),
         headless=_flag(raw.get("headless", False), "headless"),
         verified_only=_flag(raw.get("verified_only", False), "verified_only"),
+        level=_level(raw.get("level")),
+        experience_years=_experience(raw.get("experience_years")),
         strict_answers=_flag(raw.get("strict_answers", False), "strict_answers"),
         filters=Filters(
             _words(filters.get("include"), "filters.include"),

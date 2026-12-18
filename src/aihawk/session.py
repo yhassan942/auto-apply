@@ -19,8 +19,9 @@ from aihawk import errors
 from aihawk.apply import LIMITS, MAILBOXES, NOTE, BrowserDidNotOpen, Outcome, Reviewer, apply_to_job, limits_for, mail_provider, signed_in, site_of
 from aihawk.apply import sign_in as sign_in_browser
 from aihawk.config import DEFAULT_MAX_PER_SITE, Config, ConfigError, key_variable, load_config, provider_name
-from aihawk.database import RECALL, load_manifest, search
+from aihawk.database import RECALL, Job, load_manifest, search
 from aihawk.known import MEMORY, names
+from aihawk.level import above_level
 from aihawk.library import Library
 from aihawk.liveness import CLOSED, posting_is_closed, verdicts
 from aihawk.llm import ACCOUNT_CAUSES, SPEND, Gateway, Mark, cause, make_client, no_credit, not_answering, refused, sees_pictures, staged
@@ -47,7 +48,8 @@ WIDE = 100
 # How many postings on a sign-in site are looked up at once on their employer's own board, before a round is scored.
 WALL_CHECKS_AT_ONCE = 8
 # The statuses of postings not in the person's list: waiting to be read, or set aside before they were.
-SET_ASIDE = ("closed", "walled", DUPLICATE, CAPPED)
+TOO_SENIOR = "too_senior"
+SET_ASIDE = ("closed", "walled", DUPLICATE, CAPPED, TOO_SENIOR)
 NOT_LISTED = ("new", "passed_over", *SET_ASIDE)
 # The folder of a job database shared by several AIHawk folders, when set.
 LIBRARY_ENV = "AIHAWK_LIBRARY"
@@ -285,10 +287,9 @@ class Session:
             return 0
         started = time.monotonic()
         # From this computer, by the posting's address: a job kept from an earlier build has its text there too.
-        texts = await asyncio.to_thread(self.library.descriptions, [item.job.url for item in batch])
-        for item, text in zip(batch, texts, strict=True):
-            self.store.set_description(item.job.id, text)
-        jobs = [replace(item.job, description=text) for item, text in zip(batch, texts, strict=True)]
+        jobs = await self._within_reach(batch, log)
+        if not jobs:
+            return 0
         cv = self.config.cv.read_text(encoding="utf-8-sig")
         asked = question(self.config.goals, _places(self.config))
         reasons: list[str] = []
@@ -321,7 +322,9 @@ class Session:
         """The postings of a round that can be applied to, each checked with a plain request or two before any model is paid
         for it. Set aside, never scored or shown: "closed" when the page says the job is gone, "walled" when its form is on a
         site that wants your own sign-in and walled_sites leaves that site to you (a board's posting found on the employer's
-        own board is kept). Before any request, "duplicate" or "capped" when it repeats a posting already kept (repeats.py)."""
+        own board is kept). Before any request, "too_senior" when its title is above the person's level (level.py), and
+        "duplicate" or "capped" when it repeats a posting already kept (repeats.py)."""
+        batch = self._drop_above_level(batch, {}, log)
         batch = self._drop_repeats(batch, log, listed)
         if not batch:
             return []
@@ -365,6 +368,28 @@ class Session:
             log(f"Of {len(batch):,} jobs, {' and '.join(said)}: left out.")
         return [item for item in batch if item.job.id not in aside]
 
+    def _drop_above_level(self, batch: list[Stored], texts: dict[str, str], log: Log) -> list[Stored]:
+        """The postings within the person's level, the others set aside as "too_senior": by the title alone, or by the
+        title and the description when `texts` has it, by job id."""
+        aside = {
+            item.job.id: why for item in batch
+            if (why := above_level(item.job.title, texts.get(item.job.id, ""), self.config.level, self.config.experience_years))
+        }
+        if aside:
+            self.store.set_statuses(list(aside), TOO_SENIOR)
+            log(f"Of {len(batch):,} jobs, {len(aside):,} were above your level: left out.")
+        return [item for item in batch if item.job.id not in aside]
+
+    async def _within_reach(self, batch: list[Stored], log: Log) -> list[Job]:
+        """The round's jobs with their descriptions, read from this computer and kept, less those whose description asks
+        for more experience than the person has."""
+        texts = await asyncio.to_thread(self.library.descriptions, [item.job.url for item in batch])
+        for item, text in zip(batch, texts, strict=True):
+            self.store.set_description(item.job.id, text)
+        by_id = {item.job.id: text for item, text in zip(batch, texts, strict=True)}
+        kept = self._drop_above_level(batch, by_id, log)
+        return [replace(item.job, description=by_id[item.job.id]) for item in kept]
+
     async def recheck(self, log: Log) -> int:
         """Every scored job not tried yet, checked again as a new one is before it is scored (_set_aside): repeats, closed
         postings and sign-in walls are set aside, and the open ones marked. The jobs tried count as kept. How many were set
@@ -372,6 +397,7 @@ class Session:
         waiting = [item for item in self.store.all() if item.status == "scored"]
         tried = [item for item in self.store.all() if item.status not in (*NOT_LISTED, "scored")]
         kept = await self._set_aside(waiting, log, listed=tried)
+        kept = await self._within_reach(kept, log)
         return len(waiting) - len(kept)
 
     def resume_name(self) -> str:

@@ -289,3 +289,23 @@ def test_repeats_are_set_aside_before_any_check_or_model(tmp_path: Path, monkeyp
     assert [item.job.id for item in session.store.with_status("duplicate")] == ["r1"]
     assert "https://r.example/1" not in checked
     assert said == ["Of 3 jobs, 1 repeated a job already listed: left out."]
+
+
+def test_jobs_above_the_persons_level_are_set_aside_before_the_model_reads_them(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "aihawk.yaml").write_text("level: entry\nexperience_years: 0\n", encoding="utf-8")
+    session = session_with(tmp_path, 0)
+    for job_id, title in (("senior", "Senior Software Engineer"), ("asks", "Software Engineer"), ("fits", "Junior Developer")):
+        session.store.add(Job(job_id, f"Firm {job_id}", title, "Rome", f"https://{job_id}.example/", "", "", 0.5))
+    monkeypatch.setattr(session.library, "descriptions", lambda urls: ["5+ years of experience" if "asks" in url else "Learn with us" for url in urls])
+    read_by_model: list[str] = []
+
+    async def scripted(client: Any, model: str, cv: str, jobs: list[Job], asked: str, why: Any) -> list[Any]:
+        read_by_model.extend(job.id for job in jobs)
+        return [Fit(0.5, (), ()) for _ in jobs]
+
+    monkeypatch.setattr(session_module, "fits", scripted)
+    said: list[str] = []
+    assert asyncio.run(session.read(said.append)) == 1
+    assert read_by_model == ["fits"]
+    assert sorted(item.job.id for item in session.store.with_status("too_senior")) == ["asks", "senior"]
+    assert said == ["Of 3 jobs, 1 were above your level: left out.", "Of 2 jobs, 1 were above your level: left out."]
