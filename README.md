@@ -21,6 +21,20 @@
 
 ---
 
+## This copy
+
+This is a working copy adapted to run on a Mac through Docker. To start it, open Docker Desktop and run:
+
+```bash
+docker/start.sh /resumes/resume.pdf
+```
+
+(`/resumes` is your Mac's `~/Documents` folder; add `AIHAWK_DRY_RUN=1` in front to fill forms without sending them.)
+Watch the browser at http://localhost:6080. [docs/FOLDERS.md](docs/FOLDERS.md) maps what lives where, including your own
+data in `~/.aihawk/`.
+
+---
+
 ## How it works
 
 Give it your resume. The job search finds the postings that fit, you pick, and it fills in and sends each job application on the company's own form.
