@@ -210,7 +210,7 @@ def test_a_closed_posting_is_set_aside_before_the_model_reads_it(tmp_path: Path,
     assert asyncio.run(session.read(said.append)) == 3
     assert "gone" not in read_by_model
     assert [item.job.id for item in session.store.with_status("closed")] == ["gone"]
-    assert said == ["1 of 4 jobs had closed and were left out."]
+    assert said == ["Of 4 jobs, 1 had closed: left out."]
 
 
 def test_a_round_whose_postings_all_closed_scores_nothing_and_leaves_none_new(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -223,3 +223,51 @@ def test_a_round_whose_postings_all_closed_scores_nothing_and_leaves_none_new(tm
     assert read(session) == 0
     assert session.store.with_status("new") == []
     assert len(session.store.with_status("closed")) == 2
+
+
+YC = "https://account.ycombinator.com/authenticate?continue=https%3A%2F%2Fwww.workatastartup.com%2Fapplication%3Fsignup_job_id%3D1"
+
+
+def test_a_posting_behind_a_sign_in_left_to_you_is_set_aside_unscored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = session_with(tmp_path, 2)
+    session.store.add(Job("yc", "Startup", "Engineer yc", "Remote", YC, YC, "", 0.9))
+    read_by_model: list[str] = []
+
+    async def scripted(client: Any, model: str, cv: str, jobs: list[Job], asked: str, why: Any) -> list[Any]:
+        read_by_model.extend(job.id for job in jobs)
+        return [Fit(0.5, (), ()) for _ in jobs]
+
+    monkeypatch.setattr(session_module, "fits", scripted)
+    said: list[str] = []
+    assert asyncio.run(session.read(said.append)) == 2
+    assert "yc" not in read_by_model
+    assert [item.job.id for item in session.store.with_status("walled")] == ["yc"]
+    assert said == ["Of 3 jobs, 1 need you to sign in on their site: left out."]
+
+
+def test_a_walled_site_set_to_try_is_kept(tmp_path: Path) -> None:
+    (tmp_path / "aihawk.yaml").write_text("walled_sites: try\n", encoding="utf-8")
+    session = session_with(tmp_path, 1)
+    session.store.add(Job("yc", "Startup", "Engineer yc", "Remote", YC, YC, "", 0.9))
+    assert read(session) == 2
+    assert session.store.with_status("walled") == []
+
+
+def test_a_workday_posting_is_kept_since_its_account_is_made_by_code(tmp_path: Path) -> None:
+    url = "https://acme.wd5.myworkdayjobs.com/careers/job/Remote/Engineer_R1"
+    session = session_with(tmp_path, 1)
+    session.store.add(Job("wd", "Acme", "Engineer wd", "Remote", url, url, "", 0.9))
+    assert read(session) == 2
+    assert session.store.with_status("walled") == []
+
+
+def test_a_board_posting_found_on_the_employers_own_board_is_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = session_with(tmp_path, 1)
+    session.store.add(Job("yc", "Startup", "Engineer yc", "Remote", YC, YC, "", 0.9))
+
+    async def found_on_lever(url: str, walled_sites: Any, client: Any = None, job: Any = None, person: Any = None) -> Any:
+        return SimpleNamespace(url="https://jobs.lever.co/startup/1", stop="", words="")
+
+    monkeypatch.setattr(session_module, "route", found_on_lever)
+    assert read(session) == 2
+    assert session.store.with_status("walled") == []

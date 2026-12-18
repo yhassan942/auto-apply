@@ -25,7 +25,7 @@ from aihawk.liveness import CLOSED, posting_is_closed, verdicts
 from aihawk.llm import ACCOUNT_CAUSES, SPEND, Gateway, Mark, cause, make_client, no_credit, not_answering, refused, sees_pictures, staged
 from aihawk.outreach import draft as draft_outreach
 from aihawk.plugins import Plugin, always_plugins, load_plugins, plugin_for
-from aihawk.preflight import Person, route
+from aihawk.preflight import NEEDS_YOU, Person, route, walled
 from aihawk.profile import CV_NAME_FILE, ensure_account_password, import_answers_file, install_resume, save_setting
 from aihawk.quickfill import STRICT
 from aihawk.readiness import INSTRUCTIONS, browser_blockers
@@ -42,6 +42,8 @@ from aihawk.telemetry import Telemetry, vendor_of
 # requests at once (scoring.py). A round of 100 is ten requests and the descriptions, read from Hugging Face; the next rounds
 # are read while the person reads the first page.
 WIDE = 100
+# How many postings on a sign-in site are looked up at once on their employer's own board, before a round is scored.
+WALL_CHECKS_AT_ONCE = 8
 # The folder of a job database shared by several AIHawk folders, when set.
 LIBRARY_ENV = "AIHAWK_LIBRARY"
 
@@ -272,7 +274,7 @@ class Session:
         batch = self.store.with_status("new")[:WIDE]
         if not batch:
             return 0
-        batch = await self._drop_closed(batch, log)
+        batch = await self._set_aside(batch, log)
         if not batch:
             # Every posting of this round had closed: the next round is read on the next call.
             return 0
@@ -310,15 +312,33 @@ class Session:
             raise NotAnswering
         return answered
 
-    async def _drop_closed(self, batch: list[Stored], log: Log) -> list[Stored]:
-        """The postings of a round that are not clearly closed. The closed ones are set aside as "closed", never scored or
-        shown: a plain request each, before any model is paid for them."""
+    async def _set_aside(self, batch: list[Stored], log: Log) -> list[Stored]:
+        """The postings of a round that can be applied to, each checked with a plain request or two before any model is paid
+        for it. Set aside, never scored or shown: "closed" when the page says the job is gone, "walled" when its form is on a
+        site that wants your own sign-in and walled_sites leaves that site to you (a board's posting found on the employer's
+        own board is kept)."""
         found = await verdicts([item.job.apply_url or item.job.url for item in batch])
-        closed = [item.job.id for item, verdict in zip(batch, found, strict=True) if verdict == CLOSED]
+        closed = {item.job.id for item, verdict in zip(batch, found, strict=True) if verdict == CLOSED}
+        gate = asyncio.Semaphore(WALL_CHECKS_AT_ONCE)
+
+        async def way_in(item: Stored) -> str:
+            async with gate:
+                where = await route(item.job.url, self.config.walled_sites, job=item.job)
+            return where.stop
+
+        behind = [item for item in batch if item.job.id not in closed and walled(item.job.apply_url or item.job.url)]
+        stops = await asyncio.gather(*(way_in(item) for item in behind))
+        closed |= {item.job.id for item, stop in zip(behind, stops, strict=True) if stop == CLOSED}
+        walls = {item.job.id for item, stop in zip(behind, stops, strict=True) if stop == NEEDS_YOU}
         if closed:
-            self.store.set_statuses(closed, "closed")
-            log(f"{len(closed):,} of {len(batch):,} jobs had closed and were left out.")
-        return [item for item, verdict in zip(batch, found, strict=True) if verdict != CLOSED]
+            self.store.set_statuses(sorted(closed), "closed")
+        if walls:
+            self.store.set_statuses(sorted(walls), "walled")
+        said = [f"{len(closed):,} had closed"] if closed else []
+        said += [f"{len(walls):,} need you to sign in on their site"] if walls else []
+        if said:
+            log(f"Of {len(batch):,} jobs, {' and '.join(said)}: left out.")
+        return [item for item in batch if item.job.id not in closed | walls]
 
     def resume_name(self) -> str:
         """The name of the file the person gave as their resume; empty when it was not kept."""
