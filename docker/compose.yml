@@ -1,0 +1,27 @@
+services:
+  aihawk:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: aihawk-linux
+    platform: linux/amd64
+    stdin_open: true
+    tty: true
+    shm_size: "2gb"          # Firefox crashes on Docker's default 64 MB of shared memory
+    ports:
+      - "127.0.0.1:6080:6080" # noVNC, reachable from this Mac only
+    environment:
+      - ANTHROPIC_API_KEY
+      - OPENAI_API_KEY
+      - GEMINI_API_KEY
+      - DEEPSEEK_API_KEY
+      - AIHAWK_DRY_RUN
+      - AIHAWK_TRACE
+    volumes:
+      - ..:/app                                   # the code: edits on the Mac apply on the next start
+      - ${HOME}/.aihawk:/root/.aihawk             # CV, answers, jobs.db, keys: the same folder the Mac app uses
+      - ${HOME}/Documents:/resumes:ro             # resumes to load: aihawk /resumes/cv.pdf
+      - aihawk-cache:/root/.cache                 # the browser engine (~430 MB) and the job library, downloaded once
+
+volumes:
+  aihawk-cache:
