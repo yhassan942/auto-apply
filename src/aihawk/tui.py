@@ -21,7 +21,7 @@ from textual.widgets import DataTable, Footer, Input, Static
 
 from aihawk import errors
 from aihawk.apply import MAILBOXES, Outcome, Review, Verdict, mail_provider, site_of, why_not_sent
-from aihawk.config import MAX_BROWSERS, ConfigError, key_page, key_variable, provider_name
+from aihawk.config import MAX_BROWSERS, ConfigError, dry_run, key_page, key_variable, provider_name
 from aihawk.database import DatabaseError
 from aihawk.library import LibraryError, Stopped
 from aihawk.llm import account_problem, error_name, explain, not_answering, refused
@@ -122,6 +122,15 @@ RIGHTS_BODY = (
     "every one from what you say here, and never guesses."
 )
 RIGHTS_CHOICES = [("no", "No, I can already work there"), ("yes", "Yes, I need sponsorship"), ("later", "Later")]
+AUTOPILOT_QUESTION = "Start Autopilot?"
+AUTOPILOT_BODY = (
+    "AIHawk picks the best jobs itself and sends them with no review, every window kept busy, scoring more jobs as it goes. "
+    "It runs until you press A again, or no jobs are left. Forms that need you (a captcha, a question your answers do not "
+    "settle) are skipped and listed under s. {mode}"
+)
+AUTOPILOT_DRY = "Dry run is on: forms are filled but nothing is sent."
+AUTOPILOT_LIVE = "Dry run is off: applications are really sent."
+AUTOPILOT_CHOICES = [("go", "Start Autopilot"), ("no", "Not now")]
 RIGHTS_WHERE = "Where can you work without a new visa?"
 RESCORE_QUESTION = "Score {count:,} jobs again?"
 RESCORE_BODY = (
@@ -207,6 +216,7 @@ class AIHawk(App[None]):
         Binding("i", "details", "Details"),
         Binding("t", "tailor", "Tailor"),
         Binding("a", "apply", "Apply"),
+        Binding("A", "autopilot", "Autopilot"),
         Binding("s", "sent", "Sent"),
         Binding("o", "open_link", show=False),
         Binding("e", "settings", "Settings"),
@@ -268,6 +278,9 @@ class AIHawk(App[None]):
         # The batch being sent: each window's job and what it is doing; how many jobs it holds, and how many have ended.
         self.windows: dict[int, tuple[Stored, str]] = {}
         self.batch = (0, 0)
+        # Autopilot: whether it runs, and whether the person asked it to stop (no new form starts; open ones finish).
+        self.autopiloting = False
+        self.autopilot_stop = False
         # One filled form is read at a time; the windows behind it wait their turn.
         self.reviewing = asyncio.Lock()
         self.waiting_for_key = False
@@ -1319,6 +1332,41 @@ class AIHawk(App[None]):
         else:
             self.exit()
 
+    def action_autopilot(self) -> None:
+        if self.autopiloting:
+            if not self.autopilot_stop:
+                self.autopilot_stop = True
+                self.say("Autopilot is stopping: no new form starts, and the ones open finish.")
+                self.show_windows()
+            return
+        if self.busy() or not self.browser_ready():
+            return
+        self.run_autopilot()
+
+    @work(exclusive=True, group="apply")
+    async def run_autopilot(self) -> None:
+        await self.ask_work_rights()
+        body = AUTOPILOT_BODY.format(mode=AUTOPILOT_DRY if dry_run() else AUTOPILOT_LIVE)
+        if await self.push_screen_wait(Choice(AUTOPILOT_QUESTION, body, AUTOPILOT_CHOICES, KEY_CHOICE_HINT)) != "go":
+            self.say("Autopilot not started.")
+            return
+        self.autopiloting, self.autopilot_stop = True, False
+        self.show_windows()
+        self.say("Autopilot started. Press A to stop it.")
+        results: list[tuple[Stored, Outcome]] = []
+        try:
+            results = await self.session.autopilot(self.say, self.started, self.ended, self.waiting_note, lambda: self.autopilot_stop)
+        except Exception as error:  # noqa: BLE001  Said on the screen, as in send.
+            self.failed(error)
+        finally:
+            self.autopiloting = False
+            self.windows = {}
+            self.batch = (0, 0)
+            self.show_windows()
+            self.refresh_jobs()
+        self.say("Autopilot stopped. " + (self.summary([outcome for _, outcome in results]) if results else "Nothing was sent."))
+        self.keep_ahead()
+
     def applying(self) -> bool:
         """Whether an application holds the browser: one running, or one just started and not yet running."""
         return any(worker.group == "apply" and not worker.is_finished for worker in self.workers)
@@ -1403,11 +1451,14 @@ class AIHawk(App[None]):
         """The panel of the batch: how far it is, then a line for each open window, with its job and what it is doing."""
         panel = self.query_one("#windows", Static)
         total, done = self.batch
-        if not total:
+        if not total and not self.autopiloting:
             panel.display = False
             return
         many = len(self.windows) != 1
         head = (
+            f"Autopilot{' stopping' if self.autopilot_stop else ''}: {done} done, {len(self.windows)} window{'s' if many else ''} open. "
+            + ("Press A to stop." if not self.autopilot_stop else "Open forms finish.")
+        ) if self.autopiloting else (
             f"Sending {total} application{'' if total == 1 else 's'}: {done} done, {len(self.windows)} window{'s' if many else ''} open. "
             + ("A few minutes each." if self.session.config.headless else "A few minutes each; you can watch the browser.")
         )

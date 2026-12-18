@@ -368,3 +368,47 @@ def test_a_posting_the_library_has_no_text_for_is_not_read_again_every_round(tmp
     asyncio.run(session.read(lambda line: None))
     asyncio.run(session.read(lambda line: None))
     assert reads == [session_module.WIDE * 2]
+
+
+def test_autopilot_sends_every_job_scoring_more_as_it_runs_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from aihawk.apply import Outcome
+
+    session = session_with(tmp_path, session_module.WIDE + 5)
+    monkeypatch.setattr(session.library, "descriptions", lambda urls: ["Build things" for _ in urls])
+
+    async def scripted(client: Any, model: str, cv: str, jobs: list[Job], asked: str, why: Any) -> list[Any]:
+        return [Fit(0.5, (), ()) for _ in jobs]
+
+    monkeypatch.setattr(session_module, "fits", scripted)
+    sent: list[str] = []
+
+    async def applied(item: Any, log: Any, note: Any = None, review: Any = None, window: int = 0) -> Outcome:
+        assert review is None
+        sent.append(item.job.id)
+        session.store.set_status(item.job.id, "submitted")
+        return Outcome("submitted", "ok")
+
+    monkeypatch.setattr(session, "apply", applied)
+    said: list[str] = []
+    results = asyncio.run(session.autopilot(said.append, lambda *_: None, lambda *_: None))
+    assert sorted(sent) == sorted(f"p{number:03d}" for number in range(session_module.WIDE + 5))
+    assert len(results) == len(sent)
+    assert said[-1].startswith("Autopilot: no jobs left to score.")
+
+
+def test_autopilot_starts_nothing_more_once_stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from aihawk.apply import Outcome
+
+    (tmp_path / "aihawk.yaml").write_text("max_browsers: 1\n", encoding="utf-8")
+    session = session_with(tmp_path, 10)
+    for number in range(10):
+        session.store.set_score(f"p{number:03d}", 0.5)
+    sent: list[str] = []
+
+    async def applied(item: Any, log: Any, note: Any = None, review: Any = None, window: int = 0) -> Outcome:
+        sent.append(item.job.id)
+        return Outcome("submitted", "ok")
+
+    monkeypatch.setattr(session, "apply", applied)
+    asyncio.run(session.autopilot(lambda line: None, lambda *_: None, lambda *_: None, stopping=lambda: len(sent) >= 3))
+    assert len(sent) == 3

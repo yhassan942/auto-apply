@@ -3444,3 +3444,41 @@ def test_forms_filled_in_several_windows_are_read_one_at_a_time(home: Path, resu
 
     asyncio.run(run())
     assert [verdict.action for verdict in said] == ["send", "send"]
+
+
+def test_autopilot_sends_the_scored_jobs_with_no_review_and_a_to_stop_it(home: Path, resume: Path, restored_apply: Any) -> None:
+    gate = asyncio.Event()
+    sent: list[str] = []
+
+    async def run() -> None:
+        app = scripted_app(home, resume)
+
+        async def held(client: Any, model: str, job: Any, *rest: Any) -> Outcome:
+            sent.append(job.company)
+            await gate.wait()
+            return Outcome("submitted", "ok")
+
+        import aihawk.session as session_module
+
+        session_module.apply_to_job = held  # type: ignore[assignment]
+        async with app.run_test(size=(140, 40)) as pilot:
+            await settle(pilot, app)
+            await pilot.press("A")
+            await wait_for_screen(pilot, Choice)
+            await pilot.press("enter")
+            await pilot.pause(0.3)
+            assert panel(app).startswith("Autopilot: 0 done,")
+            assert "Press A to stop." in panel(app)
+            await pilot.press("A")
+            await pilot.pause(0.1)
+            assert panel(app).startswith("Autopilot stopping:")
+            gate.set()
+            await wait_for_apply(pilot, app)
+            await pilot.pause(0.1)
+            assert panel(app) == ""
+            said = app.query_one(Said).said
+            assert any(line.startswith("Autopilot stopped. ") for line in said)
+            assert not any(isinstance(screen, ReviewForm) for screen in app.screen_stack)
+
+    asyncio.run(run())
+    assert sent and len(sent) == len(set(sent))

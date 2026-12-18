@@ -102,6 +102,7 @@ class Session:
         self.keep_old_scores = False
         # The jobs whose descriptions were read from the library this session, those it had no text for included.
         self.described: set[str] = set()
+        self.reading = asyncio.Lock()
         # Scores kept from before their basis was: they came from the CV and the question AIHawk starts with.
         if self.config.cv.is_file():
             self.store.stamp_scores(self.score_basis())
@@ -277,6 +278,11 @@ class Session:
         job is in line with the candidate. A posting it gave no answer for is set aside, not asked again and again. A request that got
         no answer at all leaves its postings as they were and raises NotAnswering once the others are kept. Returns how many
         were scored."""
+        # The screen and Autopilot may both ask for a round: one at a time, or both would score the same postings.
+        async with self.reading:
+            return await self._read(log)
+
+    async def _read(self, log: Log) -> int:
         # A job scored before from the same CV and question takes its score back, with no model asked; with the person's
         # leave, so does one scored from an earlier CV or question.
         now = self.score_basis()
@@ -465,6 +471,42 @@ class Session:
         self.store.add_variant(item.job.id, variant)
         return variant
 
+    async def autopilot(
+        self, log: Log, begin: Callable[[int, int, Stored, int], None], done: Callable[[Stored, Outcome], None],
+        note: Callable[[Stored, str], None] | None = None, stopping: Callable[[], bool] = lambda: False,
+    ) -> list[tuple[Stored, Outcome]]:
+        """Send applications with no one choosing them and no review, every window kept on a job: the best scored job not tried
+        yet goes to the next free window, and when none is left the next round is scored while the other windows work. It runs
+        until `stopping` says so, no job is left to score, or an account or the daily budget stops it; forms already open finish.
+        With verified_only only jobs whose site confirmed them open go."""
+        taken: set[str] = set()
+
+        def best() -> Stored | None:
+            for item in self.store.all():
+                if item.status != "scored" or item.job.id in taken:
+                    continue
+                if self.config.verified_only and item.checked != "open":
+                    continue
+                return item
+            return None
+
+        async def more() -> Stored | None:
+            while not stopping():
+                if (item := best()) is not None:
+                    taken.add(item.job.id)
+                    return item
+                if not self.store.with_status("new"):
+                    log("Autopilot: no jobs left to score. Refresh the listings or widen the search for more.")
+                    return None
+                try:
+                    await self.read(log)
+                except NotAnswering:
+                    log("Autopilot: the AI service is not answering, so no more jobs are scored for now.")
+                    return None
+            return None
+
+        return await self.send([], log, begin, done, note, None, more)
+
     def spent_today(self) -> float:
         """What filling forms has cost today, in dollars."""
         return sum(use.cost for use in self.store.usage(today_since()) if use.stage == "application")
@@ -476,13 +518,17 @@ class Session:
     async def send(
         self, items: list[Stored], log: Log, begin: Callable[[int, int, Stored, int], None], done: Callable[[Stored, Outcome], None],
         note: Callable[[Stored, str], None] | None = None, review: Reviewer | None = None,
+        more: Callable[[], Awaitable[Stored | None]] | None = None,
     ) -> list[tuple[Stored, Outcome]]:
         """Send each application once, up to max_browsers at a time, each window on its own job; each with what came of it, in the
         order they ended. `begin` is told which one starts, of how many, and in which window (from 0), and `done` what came of each
         when it ends. `note` is told what an application waits for: a line, and an empty one when it is working again. `review` is
         shown each filled form before its send click, unless review_minutes is 0. A window takes the best job left that no other
-        window's site rules out (see room_for). An account or key that stops one stops the rest from starting."""
-        width = self.windows_for(len(items))
+        window's site rules out (see room_for). An account or key that stops one stops the rest from starting.
+
+        `more`, when given, is asked for the next job each time a window is free and none is left, until it answers None: the
+        batch then runs as long as there are jobs (Autopilot), and `begin` is told 0 for how many."""
+        width = self.windows_for(self.config.max_browsers if more else len(items))
         if width > 1:
             await asyncio.to_thread(self.copy_profiles, width)
         pending = list(items)
@@ -493,10 +539,18 @@ class Session:
         alone = not self.engine_here()
         started = 0
         try:
-            while pending or running:
+            while pending or running or more:
+                while more and free and len(pending) < len(free):
+                    if (taken := await more()) is None:
+                        more = None
+                    else:
+                        pending.append(taken)
+                if not (pending or running):
+                    break
                 if pending and self.budget_spent():
                     log(f"Today's applications have cost {money(self.spent_today())}, the daily budget: the {len(pending):,} left wait for tomorrow.")
                     pending.clear()
+                    more = None
                     if not running:
                         break
                 while free and pending and not (alone and running):
@@ -506,7 +560,7 @@ class Session:
                     pending.remove(item)
                     window = free.pop(0)
                     started += 1
-                    begin(started, len(items), item, window)
+                    begin(started, 0 if more else len(items), item, window)
                     told = (lambda line, item=item: note(item, line)) if note else None
                     running[asyncio.create_task(self.apply(item, log, told, review, window))] = (window, item)
                 ended, _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
@@ -521,6 +575,7 @@ class Session:
                         # The account or the key stopped it: every application after this one would fail the same way, after the
                         # browser opened for nothing. The ones already open finish.
                         pending.clear()
+                        more = None
         finally:
             for task in running:
                 task.cancel()

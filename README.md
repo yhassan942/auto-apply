@@ -36,6 +36,10 @@ powershell -ExecutionPolicy Bypass -File docker\start.ps1 /resumes/resume.pdf
 ```
 
 (`/resumes` is your Documents folder; on a Mac add `AIHAWK_DRY_RUN=1` in front, or on Windows run `$env:AIHAWK_DRY_RUN=1` first, to fill forms without sending them.)
+**Autopilot:** press `A` (Shift+A) in AIHawk to have it pick the best jobs itself and send them with no review, every
+browser window kept busy and more jobs scored as it goes. Press `A` again to stop: no new form starts, and the open ones
+finish. Forms that need you (a captcha, a question your answers do not settle) are skipped and listed under `s`.
+
 Watch the browser at http://localhost:6080. [docs/FOLDERS.md](docs/FOLDERS.md) maps what lives where, including your own
 data in `~/.aihawk/`.
 
