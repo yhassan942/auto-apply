@@ -349,3 +349,22 @@ def test_one_read_of_the_library_brings_the_descriptions_of_the_next_rounds_too(
     assert asyncio.run(session.read(lambda line: None)) == session_module.WIDE
     assert asyncio.run(session.read(lambda line: None)) == session_module.WIDE
     assert reads == [session_module.WIDE * 2]
+
+
+def test_a_posting_the_library_has_no_text_for_is_not_read_again_every_round(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = session_with(tmp_path, session_module.WIDE * 2)
+    reads: list[int] = []
+
+    def described(urls: list[str]) -> list[str]:
+        reads.append(len(urls))
+        return ["" for _ in urls]
+
+    monkeypatch.setattr(session.library, "descriptions", described)
+
+    async def scripted(client: Any, model: str, cv: str, jobs: list[Job], asked: str, why: Any) -> list[Any]:
+        return [Fit(0.5, (), ()) for _ in jobs]
+
+    monkeypatch.setattr(session_module, "fits", scripted)
+    asyncio.run(session.read(lambda line: None))
+    asyncio.run(session.read(lambda line: None))
+    assert reads == [session_module.WIDE * 2]

@@ -100,6 +100,8 @@ class Session:
         # Whether jobs scored from an earlier CV or question keep that score rather than being scored again: the person's
         # choice, asked once (see AIHawk.settle_rescoring), never a new version's.
         self.keep_old_scores = False
+        # The jobs whose descriptions were read from the library this session, those it had no text for included.
+        self.described: set[str] = set()
         # Scores kept from before their basis was: they came from the CV and the question AIHawk starts with.
         if self.config.cv.is_file():
             self.store.stamp_scores(self.score_basis())
@@ -386,15 +388,18 @@ class Session:
     async def _within_reach(self, batch: list[Stored], log: Log) -> list[Job]:
         """The round's jobs with their descriptions, read from this computer and kept, less those whose description asks
         for more experience than the person has."""
-        by_id = {item.job.id: item.job.description for item in batch if item.job.description}
+        # A posting the library has no text for is kept with an empty one: it is known as read by `described`, not by its text,
+        # or every round would scan the library again for it.
+        by_id = {item.job.id: item.job.description for item in batch if item.job.description or item.job.id in self.described}
         if missing := [item for item in batch if item.job.id not in by_id]:
             # One read of the library scans all of it, about as long for a thousand postings as for one: the next rounds' are
             # read with this one's and kept, so a round reads the library only when it reaches postings not read yet.
-            ahead = [item for item in self.store.with_status("new") if not item.job.description and item.job.id not in by_id]
+            ahead = [item for item in self.store.with_status("new") if not item.job.description and item.job.id not in by_id and item.job.id not in self.described]
             wanted = list({item.job.id: item for item in [*missing, *ahead][:READ_AHEAD]}.values())
             texts = await asyncio.to_thread(self.library.descriptions, [item.job.url for item in wanted])
             for item, text in zip(wanted, texts, strict=True):
                 self.store.set_description(item.job.id, text)
+            self.described |= {item.job.id for item in wanted}
             by_id |= {item.job.id: text for item, text in zip(wanted, texts, strict=True)}
             by_id |= {item.job.id: "" for item in missing if item.job.id not in by_id}
         kept = self._drop_above_level(batch, by_id, log)
