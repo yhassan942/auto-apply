@@ -98,3 +98,33 @@ input[type=file] { font: inherit; margin: 8px 0 12px; }
 a.button { display: inline-block; padding: 9px 18px; border-radius: 6px; }
 a.button.primary { background: var(--accent); color: #fff; }
 a.button.primary:hover { text-decoration: none; }
+/* The dashboard: one series colour, the reference palette's first slot, stepped for each mode. */
+:root { --series-1: #257de0; }
+@media (prefers-color-scheme: dark) { :root { --series-1: #338ced; } }
+h2 { font-size: 15px; margin: 0 0 10px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.tile { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+.tile-label { color: var(--muted); font-size: 13px; }
+.tile-value { font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; margin: 2px 0; }
+.tile-note { color: var(--muted); font-size: 12px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-bottom: 16px; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+.two .panel { margin-bottom: 16px; }
+.chart { width: 100%; height: auto; display: block; }
+.chart .grid { stroke: var(--line); stroke-dasharray: 2 4; }
+.chart .axis { stroke: var(--line); }
+.chart .tick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart .mark { fill: var(--series-1); }
+.chart .target { fill: transparent; }
+.chart .hit.on .target, .chart .hit:focus .target { fill: color-mix(in srgb, var(--ink) 6%, transparent); }
+.chart .hit:focus { outline: none; }
+.hbars { display: grid; gap: 6px; }
+.hbar { display: grid; grid-template-columns: minmax(110px, 40%) 1fr 3em; align-items: center; gap: 10px; padding: 3px 4px; border-radius: 6px; }
+.hbar.on, .hbar:focus { background: color-mix(in srgb, var(--ink) 6%, transparent); outline: none; }
+.hlabel { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.htrack { height: 12px; }
+.hmark { display: block; height: 100%; min-width: 2px; background: var(--series-1); border-radius: 0 4px 4px 0; }
+.hvalue { text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; }
+.as-table { margin-top: 8px; }
+.as-table table { margin-top: 6px; font-size: 13px; }
+.tip { position: fixed; z-index: 5; pointer-events: none; background: var(--ink); color: var(--bg); font-size: 12px; padding: 5px 8px; border-radius: 6px; white-space: nowrap; }

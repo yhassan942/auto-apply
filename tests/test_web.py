@@ -309,3 +309,53 @@ def test_another_site_cannot_set_a_key(newcomer) -> None:
     client, runner = newcomer
     assert client.post("/welcome/key", data={"provider": "deepseek", "key": "sk-good"}, headers={"origin": "https://evil.example"}).status_code == 403
     assert not hasattr(runner.session, "saved_key")
+
+
+# The dashboard.
+
+
+def test_the_dashboard_counts_by_day_ending_and_site() -> None:
+    from datetime import date
+
+    from aihawk.store import Proof, Sent
+    from aihawk.web.dashboard import DAYS, dashboard
+
+    def tried(status: str, when: str, url: str, cost: float) -> Sent:
+        return Sent(Job(url, "Co", "Engineer", "", url, url, ""), status, "", when, Proof(), cost)
+
+    today = date(2026, 12, 18)
+    sent = [
+        tried("submitted", "2026-12-18T15:00:00+00:00", "https://boards.greenhouse.io/a/1", 0.01),
+        tried("unconfirmed", "2026-12-18T16:00:00+00:00", "https://x.wd1.myworkdayjobs.com/j/2", 0.03),
+        tried("blocked", "2026-12-17T12:00:00+00:00", "https://jobs.lever.co/b/3", 0.02),
+        tried("submitted", "2026-10-01T12:00:00+00:00", "https://careers.acme.com/4", 0.0),
+    ]
+    view = dashboard(sent, spent_total=1.5, today=today)
+    assert [tile[1] for tile in view["tiles"]] == ["3", "1", "6.0¢", "$1.50"]
+    assert len(view["per_day"]) == DAYS and view["per_day"][-1].value == 2 and view["per_day"][-2].value == 0
+    assert view["per_day"][-1].words == "Dec 18: 2 sent of 2 tried"
+    assert [(bar.label, bar.value) for bar in view["by_status"]] == [("Sent and confirmed", 2), ("Sent, not confirmed", 1), ("Stopped, needs you", 1)]
+    assert {bar.label for bar in view["by_site"]} == {"Greenhouse", "Workday", "Lever", "Company sites"}
+    assert view["has_spend"] and round(view["spend"][-1].value, 2) == 0.04
+    empty = dashboard([], 0.0, today=today)
+    assert empty["tried"] == 0 and empty["tiles"][2][2] == "nothing sent yet"
+
+
+def test_the_dashboard_page(web) -> None:
+    client, _, _ = web
+    page = client.get("/dashboard").text
+    assert "Applications sent" in page and "Nothing applied to yet" in page
+
+
+def test_the_dashboard_draws_its_charts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    stocked(tmp_path)
+    store = Store(load_config(tmp_path).store_file)
+    first, second, *_ = [item.job.id for item in store.all()]
+    store.set_status(first, "submitted")
+    store.set_cost(first, 0.02)
+    store.set_status(second, "blocked")
+    store.close()
+    with TestClient(make_app(tmp_path, Runner(tmp_path, FakeSession)), base_url="http://localhost") as client:
+        page = client.get("/dashboard").text
+    assert "Applications sent per day" in page and page.count('class="mark"') == 2 and page.count('class="hbar hit"') >= 3
+    assert "Sent and confirmed: 1" in page and "Show as a table" in page and "2.0¢" in page

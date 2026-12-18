@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}Dashboard · AIHawk{% endblock %}
+
+{% macro top_rounded(x, y, w, h, r=4) -%}
+{%- set r = [r, w / 2, h]|min -%}
+M{{ x }},{{ y + h }} V{{ y + r }} Q{{ x }},{{ y }} {{ x + r }},{{ y }} H{{ x + w - r }} Q{{ x + w }},{{ y }} {{ x + w }},{{ y + r }} V{{ y + h }} Z
+{%- endmacro %}
+
+{% macro columns(bars, name, unit="", money=false) %}
+{% set width, height, left, bottom, top = 640, 200, 44, 24, 12 %}
+{% set peak = (bars|map(attribute="value")|max) or 0 %}
+{% set ceiling = peak if peak > 0 else 1 %}
+{% set plot_w = width - left - 8 %}{% set plot_h = height - top - bottom %}
+{% set slot = plot_w / (bars|length) %}{% set bar_w = [slot - 2, 2]|max %}
+<svg class="chart" viewBox="0 0 {{ width }} {{ height }}" role="img" aria-label="{{ name }}">
+  <line class="grid" x1="{{ left }}" x2="{{ width - 8 }}" y1="{{ top }}" y2="{{ top }}"/>
+  <line class="axis" x1="{{ left }}" x2="{{ width - 8 }}" y1="{{ top + plot_h }}" y2="{{ top + plot_h }}"/>
+  <text class="tick" x="{{ left - 6 }}" y="{{ top + 4 }}" text-anchor="end">{{ ("$%.2f"|format(ceiling)) if money else (ceiling|int) }}</text>
+  <text class="tick" x="{{ left - 6 }}" y="{{ top + plot_h + 4 }}" text-anchor="end">0</text>
+  {% for bar in bars %}
+  {% set x = left + loop.index0 * slot + 1 %}{% set h = (bar.value / ceiling) * plot_h %}
+  <g class="hit" data-tip="{{ bar.words }}" tabindex="0">
+    <rect class="target" x="{{ left + loop.index0 * slot }}" y="{{ top }}" width="{{ slot }}" height="{{ plot_h }}"/>
+    {% if bar.value > 0 %}<path class="mark" d="{{ top_rounded(x, top + plot_h - [h, 2]|max, bar_w, [h, 2]|max) }}"/>{% endif %}
+  </g>
+  {% if loop.index0 % 7 == 2 or loop.last %}<text class="tick" x="{{ x + bar_w / 2 }}" y="{{ height - 6 }}" text-anchor="middle">{{ bar.label }}</text>{% endif %}
+  {% endfor %}
+</svg>
+{% endmacro %}
+
+{% macro rows(bars, name) %}
+{% set peak = (bars|map(attribute="value")|max) or 1 %}
+<div class="hbars" role="img" aria-label="{{ name }}">
+  {% for bar in bars %}
+  <div class="hbar hit" data-tip="{{ bar.words }}" tabindex="0">
+    <span class="hlabel">{{ bar.label }}</span>
+    <span class="htrack"><span class="hmark" style="width: {{ (bar.value / peak * 100)|round(1) }}%"></span></span>
+    <span class="hvalue">{{ bar.value|int }}</span>
+  </div>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{% macro table(bars, head) %}
+<details class="as-table"><summary>Show as a table</summary>
+<table><thead><tr><th>{{ head }}</th><th>Detail</th></tr></thead><tbody>
+{% for bar in bars %}<tr><td>{{ bar.label }}</td><td>{{ bar.words }}</td></tr>{% endfor %}
+</tbody></table></details>
+{% endmacro %}
+
+{% block main %}
+<h1>Dashboard</h1>
+<section class="tiles">
+  {% for label, value, note in tiles %}
+  <div class="tile"><div class="tile-label">{{ label }}</div><div class="tile-value">{{ value }}</div><div class="tile-note">{{ note }}</div></div>
+  {% endfor %}
+</section>
+
+{% if not tried %}
+<p class="empty">Nothing applied to yet. Once AIHawk sends applications, they are counted here.</p>
+{% else %}
+<section class="panel">
+  <h2>Applications sent per day <span class="muted">· last 30 days</span></h2>
+  {{ columns(per_day, "Applications sent per day, last 30 days") }}
+  {{ table(per_day, "Day") }}
+</section>
+
+<div class="two">
+  <section class="panel">
+    <h2>How they ended</h2>
+    {{ rows(by_status, "Applications by how they ended") }}
+    {{ table(by_status, "Ending") }}
+  </section>
+  <section class="panel">
+    <h2>By application site</h2>
+    {{ rows(by_site, "Applications by site") }}
+    {{ table(by_site, "Site") }}
+  </section>
+</div>
+
+<section class="panel">
+  <h2>Spent on forms per day <span class="muted">· last 30 days</span></h2>
+  {% if has_spend %}{{ columns(spend, "Spent on forms per day, last 30 days", money=true) }}{{ table(spend, "Day") }}
+  {% else %}<p class="muted">No form cost in the last 30 days.</p>{% endif %}
+</section>
+{% endif %}
+
+<div id="tip" class="tip" role="status" hidden></div>
+<script>
+  // Hover and keyboard focus show what a bar stands for, beside the pointer or the bar.
+  (() => {
+    const tip = document.getElementById("tip");
+    const show = (target, x, y) => {
+      tip.textContent = target.dataset.tip;
+      tip.hidden = false;
+      const width = tip.offsetWidth;
+      tip.style.left = Math.min(x + 12, window.innerWidth - width - 8) + "px";
+      tip.style.top = (y - 36) + "px";
+      document.querySelectorAll(".hit.on").forEach((other) => other.classList.remove("on"));
+      target.classList.add("on");
+    };
+    const hide = () => { tip.hidden = true; document.querySelectorAll(".hit.on").forEach((other) => other.classList.remove("on")); };
+    document.querySelectorAll(".hit").forEach((target) => {
+      target.addEventListener("pointermove", (event) => show(target, event.clientX, event.clientY));
+      target.addEventListener("pointerleave", hide);
+      target.addEventListener("focus", () => { const box = target.getBoundingClientRect(); show(target, box.left + box.width / 2, box.top); });
+      target.addEventListener("blur", hide);
+    });
+  })();
+</script>
+{% endblock %}

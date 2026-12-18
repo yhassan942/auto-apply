@@ -11,6 +11,7 @@
   <a class="brand" href="/">AIHawk</a>
   <nav>
     <a href="/" {% if here == "jobs" %}class="here"{% endif %}>Jobs</a>
+    <a href="/dashboard" {% if here == "dashboard" %}class="here"{% endif %}>Dashboard</a>
     <a href="/questions" {% if here == "questions" %}class="here"{% endif %}>Questions</a>
     <a href="/settings" {% if here == "settings" %}class="here"{% endif %}>Settings</a>
     <a href="{{ viewer }}" target="_blank" rel="noopener">Watch the browser ↗</a>

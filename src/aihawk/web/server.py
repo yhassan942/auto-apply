@@ -28,6 +28,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from aihawk.store import Stored
 from aihawk.web import onboarding
 from aihawk.web import settings as settings_page
+from aihawk.web.dashboard import dashboard
 from aihawk.web.runner import Busy, Runner
 
 DEFAULT_HOST = "127.0.0.1"
@@ -253,6 +254,11 @@ def make_app(home: Path, runner: Runner | None = None) -> Starlette:
             return await welcome(request, " ".join(problems), "search")
         return RedirectResponse("/welcome?step=questions", status_code=303)
 
+    async def show_dashboard(request: Request) -> HTMLResponse:
+        store = runner.session.store
+        spent = sum(use.cost for use in store.usage())
+        return render("dashboard.html", here="dashboard", **dashboard(store.sent(), spent))
+
     async def progress(request: Request) -> JSONResponse:
         return JSONResponse(runner.state())
 
@@ -270,6 +276,7 @@ def make_app(home: Path, runner: Runner | None = None) -> Starlette:
             Route("/stop", stop, methods=["POST"]),
             Route("/find", find, methods=["POST"]),
             Route("/progress", progress),
+            Route("/dashboard", show_dashboard),
             Route("/settings", show_settings, methods=["GET"]),
             Route("/settings", change_settings, methods=["POST"]),
             Route("/questions", show_questions, methods=["GET"]),
