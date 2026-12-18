@@ -284,6 +284,9 @@ class Stored:
     status: str
     score: float | None
     note: str | None
+    # What the check before scoring found (liveness.verdicts): "open" when the site said so, "unclear" when it could not
+    # tell, empty when the job was never checked.
+    checked: str = ""
 
 
 def _now() -> str:
@@ -392,6 +395,9 @@ class Store:
             self._db.commit()
         if "reason" not in columns:
             self._db.execute("ALTER TABLE jobs ADD COLUMN reason TEXT")
+            self._db.commit()
+        if "checked" not in columns:
+            self._db.execute("ALTER TABLE jobs ADD COLUMN checked TEXT")
             self._db.commit()
         self._db.execute("CREATE INDEX IF NOT EXISTS jobs_key ON jobs (key)")
         # A store from before scores were kept by their basis gets the column; its rows are stamped by stamp_scores.
@@ -561,7 +567,7 @@ class Store:
 
     @classmethod
     def _stored(cls, row: sqlite3.Row) -> Stored:
-        return Stored(cls._job(row), row["status"], row["score"], row["note"])
+        return Stored(cls._job(row), row["status"], row["score"], row["note"], row["checked"] or "")
 
     def sent(self) -> list[Sent]:
         """Every job tried, the newest first."""
@@ -919,6 +925,11 @@ class Store:
 
     def set_statuses(self, job_ids: list[str], status: str) -> None:
         self._db.executemany("UPDATE jobs SET status = ?, updated = ? WHERE id = ?", [(status, _now(), job_id) for job_id in job_ids])
+        self._db.commit()
+
+    def set_checks(self, checks: dict[str, str]) -> None:
+        """What the check before scoring found for each job, by id: "open" or "unclear"."""
+        self._db.executemany("UPDATE jobs SET checked = ? WHERE id = ?", [(verdict, job_id) for job_id, verdict in checks.items()])
         self._db.commit()
 
     def set_description(self, job_id: str, description: str) -> None:

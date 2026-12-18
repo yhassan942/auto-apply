@@ -17,10 +17,14 @@ from aihawk.plugins import PluginError
 @click.command()
 @click.version_option(__version__)
 @click.option("--usage", is_flag=True, help="Print the tokens and the cost of the model calls so far, and exit.")
+@click.option("--recheck", is_flag=True, help="Check every scored job again: set aside repeats, closed postings and sign-in walls, mark the open ones, and exit.")
 @click.option("--record", "record_url", metavar="URL", help="Open URL in the browser and save each page as you fill the form yourself (no AI). Stop before Submit.")
 @click.argument("resume", required=False, type=click.Path(exists=True, dir_okay=False, path_type=Path))
-def main(resume: Path | None, usage: bool, record_url: str | None) -> None:
+def main(resume: Path | None, usage: bool, recheck: bool, record_url: str | None) -> None:
     """Give it your resume, get the jobs that fit, select them and apply."""
+    if recheck:
+        _recheck()
+        return
     if record_url:
         _record(record_url)
         return
@@ -64,6 +68,23 @@ def _record(url: str) -> None:
     click.echo(f"Opening {url}. Fill the form yourself and stop before Submit. AIHawk must be closed while this runs.")
     saved = asyncio.run(record(config.browser_profile, config.data_dir / "browser", out, url, answers, next_step, click.echo))
     click.echo(f"{len(saved)} pages saved in {out}, with your details taken out." if saved else "No page saved.")
+
+
+def _recheck() -> None:
+    """The scored jobs checked again (Session.recheck), what was found printed. AIHawk must be closed while this runs."""
+    import asyncio
+
+    from aihawk.session import Session
+
+    session = Session(default_home().resolve())
+    try:
+        waiting = sum(item.status == "scored" for item in session.store.all())
+        click.echo(f"Checking {waiting:,} scored jobs: repeats, closed postings and sign-in walls. This takes a minute or two.")
+        aside = asyncio.run(session.recheck(click.echo))
+        opened = sum(item.status == "scored" and item.checked == "open" for item in session.store.all())
+        click.echo(f"Done: {aside:,} set aside, {waiting - aside:,} left in the list, {opened:,} of them confirmed open.")
+    finally:
+        session.close()
 
 
 def run() -> None:

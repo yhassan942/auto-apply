@@ -47,7 +47,8 @@ WIDE = 100
 # How many postings on a sign-in site are looked up at once on their employer's own board, before a round is scored.
 WALL_CHECKS_AT_ONCE = 8
 # The statuses of postings not in the person's list: waiting to be read, or set aside before they were.
-NOT_LISTED = ("new", "passed_over", "closed", "walled", DUPLICATE, CAPPED)
+SET_ASIDE = ("closed", "walled", DUPLICATE, CAPPED)
+NOT_LISTED = ("new", "passed_over", *SET_ASIDE)
 # The folder of a job database shared by several AIHawk folders, when set.
 LIBRARY_ENV = "AIHAWK_LIBRARY"
 
@@ -316,12 +317,12 @@ class Session:
             raise NotAnswering
         return answered
 
-    async def _set_aside(self, batch: list[Stored], log: Log) -> list[Stored]:
+    async def _set_aside(self, batch: list[Stored], log: Log, listed: list[Stored] | None = None) -> list[Stored]:
         """The postings of a round that can be applied to, each checked with a plain request or two before any model is paid
         for it. Set aside, never scored or shown: "closed" when the page says the job is gone, "walled" when its form is on a
         site that wants your own sign-in and walled_sites leaves that site to you (a board's posting found on the employer's
         own board is kept). Before any request, "duplicate" or "capped" when it repeats a posting already kept (repeats.py)."""
-        batch = self._drop_repeats(batch, log)
+        batch = self._drop_repeats(batch, log, listed)
         if not batch:
             return []
         found = await verdicts([item.job.apply_url or item.job.url for item in batch])
@@ -341,15 +342,18 @@ class Session:
             self.store.set_statuses(sorted(closed), "closed")
         if walls:
             self.store.set_statuses(sorted(walls), "walled")
+        self.store.set_checks({item.job.id: verdict for item, verdict in zip(batch, found, strict=True) if verdict != CLOSED})
         said = [f"{len(closed):,} had closed"] if closed else []
         said += [f"{len(walls):,} need you to sign in on their site"] if walls else []
         if said:
             log(f"Of {len(batch):,} jobs, {' and '.join(said)}: left out.")
         return [item for item in batch if item.job.id not in closed | walls]
 
-    def _drop_repeats(self, batch: list[Stored], log: Log) -> list[Stored]:
-        """The round's postings that repeat none already kept, the others set aside by what they repeat."""
-        listed = [item for item in self.store.all() if item.status not in NOT_LISTED]
+    def _drop_repeats(self, batch: list[Stored], log: Log, listed: list[Stored] | None = None) -> list[Stored]:
+        """The round's postings that repeat none already kept, the others set aside by what they repeat. `listed`: the
+        postings counted as kept before the round's, the list's own when not given."""
+        if listed is None:
+            listed = [item for item in self.store.all() if item.status not in NOT_LISTED]
         aside = repeats(listed, batch, self.config.max_per_company)
         for status in (DUPLICATE, CAPPED):
             if ids := [job_id for job_id, why in aside.items() if why == status]:
@@ -360,6 +364,15 @@ class Session:
             said += [f"{counts[CAPPED]:,} were past {self.config.max_per_company} from one company"] if counts[CAPPED] else []
             log(f"Of {len(batch):,} jobs, {' and '.join(said)}: left out.")
         return [item for item in batch if item.job.id not in aside]
+
+    async def recheck(self, log: Log) -> int:
+        """Every scored job not tried yet, checked again as a new one is before it is scored (_set_aside): repeats, closed
+        postings and sign-in walls are set aside, and the open ones marked. The jobs tried count as kept. How many were set
+        aside."""
+        waiting = [item for item in self.store.all() if item.status == "scored"]
+        tried = [item for item in self.store.all() if item.status not in (*NOT_LISTED, "scored")]
+        kept = await self._set_aside(waiting, log, listed=tried)
+        return len(waiting) - len(kept)
 
     def resume_name(self) -> str:
         """The name of the file the person gave as their resume; empty when it was not kept."""

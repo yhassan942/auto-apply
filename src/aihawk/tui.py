@@ -45,13 +45,14 @@ from aihawk.screens import (
     clipped,
     tailored_line,
 )
-from aihawk.session import Session
+from aihawk.session import SET_ASIDE, Session
 from aihawk.store import OWN_ANSWERS, SENT_MARKS, SENT_WORDS, SUBMITTED, Stored
 from aihawk.telemetry import vendor_of
 from aihawk.usage import report as usage_report
 
 SEARCH_SETTINGS = {"places", "exclude", "max_age_days", "remote"}
 # What each remote choice means, and the one Enter moves to.
+OPEN_MARK = " ✓"
 REMOTE_WORDS = {"on": "on: remote jobs too", "only": "only remote jobs", "off": "off: no remote jobs"}
 NEXT_REMOTE = {"on": "only", "only": "off", "off": "on"}
 
@@ -379,11 +380,19 @@ class AIHawk(App[None]):
                 shown.append(place)
         return ", ".join(shown[:3])
 
+    def listed(self, item: Stored) -> bool:
+        """Whether a job is in the list: scored, not set aside before it was (closed, behind a sign-in, a repeat), and, with
+        verified_only on, confirmed open, unless it was already tried."""
+        if item.score is None or item.status in SET_ASIDE:
+            return False
+        return not (self.session.config.verified_only and item.status == "scored" and item.checked != "open")
+
     def row(self, item: Stored) -> tuple[Text | str, ...]:
         # One sign, or none: selected, or how it went when tried. Why is in the applications, on s.
         selected = item.job.id in self.selected
         mark = Text("●" if selected else SENT_MARKS.get(item.status, ""), style="bold " + ("green" if selected else MARK_COLOURS.get(item.status, "green")))
-        score = f"{item.score:.1f}" if item.score is not None else "-"
+        # A tick beside the score when the job's own site said it is open; nothing when it could not tell.
+        score = (f"{item.score:.1f}" if item.score is not None else "-") + (OPEN_MARK if item.checked == "open" else "")
         # Text, because a string cell is read as markup, and a posting's words are a source's: "[/x] Engineer" would stop the screen.
         words = (item.job.company, item.job.title, *([item.job.location] if self.with_location else []))
         return (mark, score, *(clipped(word, width) for word, width in zip(words, self.word_widths, strict=False)))
@@ -462,7 +471,7 @@ class AIHawk(App[None]):
                 self.mail_left = not ready
             # The jobs scored before, by an earlier search: the first pages, sorted as they are. While the jobs still come
             # there is the one page, the best so far, which each round of scoring makes again.
-            scored = [item.job.id for item in session.store.all() if item.score is not None]
+            scored = [item.job.id for item in session.store.all() if self.listed(item)]
             complete = session.library.complete()
             if complete:
                 self.pages = [scored[start : start + PAGE] for start in range(0, len(scored), PAGE)]
@@ -794,7 +803,7 @@ class AIHawk(App[None]):
     def spare(self) -> list[str]:
         """The scored jobs no page holds yet, the best first."""
         paged = {job_id for page in self.pages for job_id in page}
-        return [item.job.id for item in self.session.store.all() if item.score is not None and item.job.id not in paged]
+        return [item.job.id for item in self.session.store.all() if self.listed(item) and item.job.id not in paged]
 
     def make_pages(self) -> None:
         """Pages from the jobs scored and not on one, up to the one after the page shown. A page is PAGE of them, sorted
@@ -822,7 +831,7 @@ class AIHawk(App[None]):
         round: the rows from the top to the cursor are kept as they are, so what the person is reading does not move; a job they
         selected stays; the rest of the page is the best of the others. What does not fit is in the reserve, for the later
         pages. With the cursor on the first row nothing is kept, and the page is just the best so far."""
-        ranked = [item.job.id for item in self.session.store.all() if item.score is not None]
+        ranked = [item.job.id for item in self.session.store.all() if self.listed(item)]
         if not ranked:
             return
         rank = {job_id: number for number, job_id in enumerate(ranked)}
@@ -988,7 +997,7 @@ class AIHawk(App[None]):
 
     def site_jobs(self, site: str) -> list[str]:
         """The scored jobs whose form is on `site`, the best first. Read from the links the store has: no model is asked."""
-        return [item.job.id for item in self.session.store.all() if item.score is not None and site_key(item) == site]
+        return [item.job.id for item in self.session.store.all() if self.listed(item) and site_key(item) == site]
 
     def action_filter_site(self) -> None:
         self.choose_site()
@@ -998,7 +1007,7 @@ class AIHawk(App[None]):
         """The list narrowed to one application site, picked from the sites of the scored jobs with how many each has; the
         first answer shows every site again."""
         counts: dict[str, int] = {}
-        scored = [item for item in self.session.store.all() if item.score is not None]
+        scored = [item for item in self.session.store.all() if self.listed(item)]
         for item in scored:
             counts[site_key(item)] = counts.get(site_key(item), 0) + 1
         if not counts:
@@ -1075,6 +1084,7 @@ class AIHawk(App[None]):
             ("places", "Where", ", ".join(config.filters.locations)),
             ("exclude", "Leave out", ", ".join(config.filters.exclude)),
             ("remote", "Remote jobs", REMOTE_WORDS[config.filters.remote] + " (Enter changes)"),
+            ("verified_only", "Verified jobs only", "on: only jobs marked ✓, confirmed open by their site" if config.verified_only else "off: every job not known to be closed"),
             ("max_age_days", "Posted within (days)", str(config.max_age_days)),
             ("max_browsers", "Windows at once", f"{config.max_browsers} (fewer when memory is low)"),
             ("max_per_site", "Windows on one site", f"{config.max_per_site} (Ashby, Workday, Greenhouse...)"),
@@ -1123,6 +1133,13 @@ class AIHawk(App[None]):
                 self.session.change_setting("remote", remote)
                 self.say(f"Remote jobs: {REMOTE_WORDS[remote]}.")
                 search_again = True
+            elif choice == "verified_only":
+                verified = not self.session.config.verified_only
+                self.session.change_setting("verified_only", "on" if verified else "off")
+                self.say("Only jobs confirmed open (✓) are listed." if verified else "Every job not known to be closed is listed again.")
+                self.pages, self.page = [], 0
+                self.make_pages()
+                self.refresh_jobs()
             elif choice == "headless":
                 headless = not self.session.config.headless
                 self.session.change_setting("headless", "on" if headless else "off")

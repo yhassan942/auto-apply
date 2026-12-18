@@ -181,6 +181,8 @@ class Config:
     strict_answers: bool = False
     # Whether the applications run with no window on the screen. A sign-in, the recorder and the mail always show one.
     headless: bool = False
+    # The list shows only the jobs their own site confirmed open (liveness.verdicts), not the ones it could not tell.
+    verified_only: bool = False
     # How many browser windows apply at once, each to its own job.
     max_browsers: int = DEFAULT_MAX_BROWSERS
     # How many of them may be on one vendor's site at once: more is faster when a batch is mostly one vendor, and shows that
@@ -603,6 +605,7 @@ def load_config(workspace: Path) -> Config:
         review_minutes=_review(raw.get("review_minutes", DEFAULT_REVIEW_MINUTES)),
         auto_approve=_flag(raw.get("auto_approve", False), "auto_approve"),
         headless=_flag(raw.get("headless", False), "headless"),
+        verified_only=_flag(raw.get("verified_only", False), "verified_only"),
         strict_answers=_flag(raw.get("strict_answers", False), "strict_answers"),
         filters=Filters(
             _words(filters.get("include"), "filters.include"),
