@@ -12,6 +12,7 @@ import os
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from jinja2 import Environment, PackageLoader, select_autoescape
@@ -25,6 +26,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from aihawk.store import Stored
+from aihawk.web import settings as settings_page
 from aihawk.web.runner import Busy, Runner
 
 DEFAULT_HOST = "127.0.0.1"
@@ -135,7 +137,7 @@ def make_app(home: Path, runner: Runner | None = None) -> Starlette:
         except ValueError:
             page = 1
         view = jobs_view(items, request.query_params.get("status", ""), request.query_params.get("q", "").strip(), page)
-        return HTMLResponse(PAGES.get_template("jobs.html").render(**view, viewer=VIEWER, missing=runner.missing_answers(), dry_run=runner.state()["dry_run"]))
+        return HTMLResponse(PAGES.get_template("jobs.html").render(**view, viewer=VIEWER, here="jobs", missing=runner.missing_answers(), dry_run=runner.state()["dry_run"]))
 
     def back(request: Request) -> RedirectResponse:
         # Back to the page the button was on, with its filter: same_origin already held the Referer to this server.
@@ -168,6 +170,46 @@ def make_app(home: Path, runner: Runner | None = None) -> Starlette:
             pass
         return back(request)
 
+    def render(name: str, **values: Any) -> HTMLResponse:
+        return HTMLResponse(PAGES.get_template(name).render(viewer=VIEWER, **values))
+
+    async def show_settings(request: Request, saved: list[str] | None = None, problems: list[str] | None = None) -> HTMLResponse:
+        return render(
+            "settings.html", here="settings", sections=settings_page.SECTIONS, now=settings_page.current(runner.session.config),
+            saved=saved or [], problems=problems or [], busy=runner.running(),
+        )
+
+    async def change_settings(request: Request) -> HTMLResponse:
+        if runner.running():
+            return await show_settings(request, problems=["Settings can be changed once the work running now has ended."])
+        form = await request.form()
+        saved, problems = settings_page.save_settings(runner.session, {key: str(value) for key, value in form.items()})
+        return await show_settings(request, saved, problems)
+
+    async def show_questions(request: Request, changed: int | None = None) -> HTMLResponse:
+        store = runner.session.store
+        answers = store.answers()
+        waiting = store.questions_for_person()
+        return render(
+            "questions.html", here="questions", common=settings_page.question_rows(answers), others=settings_page.other_answers(answers),
+            asked=[(question, [f"{item.job.company}: {item.job.title}" for item in jobs]) for question, jobs in waiting.items()],
+            sponsorship=answers.get(settings_page.NEEDS_SPONSORSHIP, ""), work_country=settings_page.work_country(answers),
+            ready=len(store.ready_to_retry()), changed=changed, busy=runner.running(),
+        )
+
+    async def change_questions(request: Request) -> HTMLResponse:
+        form = await request.form()
+        asked = list(runner.session.store.questions_for_person())
+        changed = settings_page.save_answers(runner.session.store, {key: str(value) for key, value in form.items()}, asked)
+        return await show_questions(request, changed)
+
+    async def retry(request: Request) -> RedirectResponse:
+        try:
+            runner.apply([item.job.id for item in runner.session.store.ready_to_retry()])
+        except Busy:
+            pass
+        return RedirectResponse("/", status_code=303)
+
     async def progress(request: Request) -> JSONResponse:
         return JSONResponse(runner.state())
 
@@ -185,6 +227,11 @@ def make_app(home: Path, runner: Runner | None = None) -> Starlette:
             Route("/stop", stop, methods=["POST"]),
             Route("/find", find, methods=["POST"]),
             Route("/progress", progress),
+            Route("/settings", show_settings, methods=["GET"]),
+            Route("/settings", change_settings, methods=["POST"]),
+            Route("/questions", show_questions, methods=["GET"]),
+            Route("/questions", change_questions, methods=["POST"]),
+            Route("/retry", retry, methods=["POST"]),
             Mount("/static", StaticFiles(directory=static), name="static"),
         ],
         middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS), Middleware(same_origin)],

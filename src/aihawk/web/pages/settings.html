@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Settings · AIHawk{% endblock %}
+{% block main %}
+<h1>Settings</h1>
+{% if saved %}<p class="said good">Saved: {{ saved|join(", ") }}.{% if "Where" in saved or "Leave out" in saved or "Remote jobs" in saved or "Posted within (days)" in saved %} The search changed: press <a href="/">Find more jobs</a> to search again.{% endif %}</p>{% endif %}
+{% for problem in problems %}<p class="said bad">{{ problem }}</p>{% endfor %}
+{% if busy %}<p class="notice">Something is running now: settings can be changed once it has ended.</p>{% endif %}
+
+<form method="post" action="/settings" class="settings">
+  {% for heading, fields in sections %}
+  <fieldset>
+    <legend>{{ heading }}</legend>
+    {% for field in fields %}
+    <div class="field">
+      <label for="f-{{ field.name }}">{{ field.label }}</label>
+      <div>
+        {% if field.kind == "switch" %}
+        <label class="switch"><input type="checkbox" id="f-{{ field.name }}" name="{{ field.name }}" value="on" {% if now[field.name] == "on" %}checked{% endif %}> <span>{{ field.hint }}</span></label>
+        {% elif field.kind == "choice" %}
+        <select id="f-{{ field.name }}" name="{{ field.name }}">
+          {% for value, words in field.choices %}<option value="{{ value }}" {% if now[field.name] == value %}selected{% endif %}>{{ words }}</option>{% endfor %}
+        </select>
+        {% if field.hint %}<p class="hint">{{ field.hint }}</p>{% endif %}
+        {% elif field.kind == "number" %}
+        <input type="number" id="f-{{ field.name }}" name="{{ field.name }}" value="{{ now[field.name] }}" min="{{ field.low }}" max="{{ field.high }}" step="1">
+        <p class="hint">{{ field.hint }}</p>
+        {% else %}
+        <input type="text" id="f-{{ field.name }}" name="{{ field.name }}" value="{{ now[field.name] }}">
+        <p class="hint">{{ field.hint }}</p>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </fieldset>
+  {% endfor %}
+  <p class="hint">Your resume, AI key and mail are set in the terminal for now; setting them here comes with onboarding.</p>
+  <button type="submit" class="primary" {% if busy %}disabled{% endif %}>Save settings</button>
+</form>
+{% endblock %}

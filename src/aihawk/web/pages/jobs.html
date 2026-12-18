@@ -2,7 +2,7 @@
 {% block title %}Jobs · AIHawk{% endblock %}
 {% block main %}
 {% if missing %}
-<p class="notice">Before applying, answer {{ missing|join(" and ") }} in the terminal screen (Settings, <kbd>e</kbd>), or forms that ask will stop for you. Answering them here comes in the next stage.</p>
+<p class="notice">Before applying, answer {{ missing|join(" and ") }} on the <a href="/questions">Questions</a> page, or forms that ask will stop for you.</p>
 {% endif %}
 
 <section class="run" id="run" data-dry="{{ 'yes' if dry_run else 'no' }}">

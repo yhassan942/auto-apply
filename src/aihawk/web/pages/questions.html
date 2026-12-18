@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}Questions · AIHawk{% endblock %}
+{% block main %}
+<h1>Questions</h1>
+<p class="muted">Forms are answered from your resume and these answers only: AIHawk never guesses. Leave one empty to skip it.</p>
+{% if changed is not none %}<p class="said good">{{ changed }} answer{{ "" if changed == 1 else "s" }} saved.</p>{% endif %}
+
+{% if ready %}
+<form method="post" action="/retry" class="said good">
+  {{ ready }} job{{ "" if ready == 1 else "s" }} stopped on questions you have now answered.
+  <button type="submit" {% if busy %}disabled{% endif %}>Send {{ "it" if ready == 1 else "them" }} again</button>
+</form>
+{% endif %}
+
+<form method="post" action="/questions" class="settings">
+  {% if asked %}
+  <fieldset>
+    <legend>Asked by forms that stopped</legend>
+    {% for question, jobs in asked %}
+    <div class="field">
+      <label for="ask-{{ loop.index0 }}">{{ question }}</label>
+      <div>
+        <input type="text" id="ask-{{ loop.index0 }}" name="ask:{{ loop.index0 }}">
+        <p class="hint">Waiting: {{ jobs|join("; ") }}</p>
+      </div>
+    </div>
+    {% endfor %}
+  </fieldset>
+  {% endif %}
+
+  <fieldset>
+    <legend>Work rights</legend>
+    <div class="field">
+      <label for="sponsorship">Do you need visa sponsorship?</label>
+      <div>
+        <select id="sponsorship" name="sponsorship">
+          <option value="" {% if not sponsorship %}selected{% endif %}>Not answered</option>
+          <option value="no" {% if sponsorship == "no" %}selected{% endif %}>No, I don't need sponsorship</option>
+          <option value="yes" {% if sponsorship == "yes" %}selected{% endif %}>Yes, I need sponsorship</option>
+        </select>
+      </div>
+    </div>
+    <div class="field">
+      <label for="work_country">Country you can work in</label>
+      <div><input type="text" id="work_country" name="work_country" value="{{ work_country }}" placeholder="United States"></div>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Common form questions</legend>
+    {% for question in common %}
+    <div class="field">
+      <label for="q-{{ question.name }}">{{ question.asked }}</label>
+      <div>
+        {% if question.choices %}
+        <select id="q-{{ question.name }}" name="q:{{ question.name }}">
+          <option value="" {% if not question.now %}selected{% endif %}>Not answered</option>
+          {% for choice in question.choices %}<option {% if question.now == choice %}selected{% endif %}>{{ choice }}</option>{% endfor %}
+        </select>
+        {% else %}
+        <input type="text" id="q-{{ question.name }}" name="q:{{ question.name }}" value="{{ question.now }}" placeholder="{{ question.hint }}">
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </fieldset>
+
+  <fieldset>
+    <legend>Your other answers</legend>
+    {% for name, value in others %}
+    <div class="field">
+      <label for="a-{{ loop.index0 }}">{{ name.replace("_", " ") }}</label>
+      <div><input type="text" id="a-{{ loop.index0 }}" name="a:{{ name }}" value="{{ value }}"></div>
+    </div>
+    {% endfor %}
+    <div class="field">
+      <label for="new_name">Add an answer</label>
+      <div class="pair">
+        <input type="text" id="new_name" name="new_name" placeholder="Question, like LinkedIn">
+        <input type="text" name="new_value" aria-label="Answer" placeholder="Answer">
+      </div>
+    </div>
+  </fieldset>
+  <button type="submit" class="primary">Save answers</button>
+</form>
+{% endblock %}

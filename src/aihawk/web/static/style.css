@@ -65,3 +65,22 @@ summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 #run-log { max-height: 240px; overflow: auto; margin: 6px 0 0; padding: 8px; background: var(--bg); border-radius: 6px;
            font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; }
 td.pick, th.pick { width: 2em; }
+h1 { font-size: 22px; margin: 4px 0 12px; }
+.said { border-radius: 8px; padding: 10px 14px; margin: 0 0 12px; border: 1px solid var(--line); background: var(--panel); }
+.said.good { border-color: color-mix(in srgb, var(--good) 45%, var(--line)); }
+.said.bad { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); color: var(--bad); }
+.said button { margin-left: 10px; font: inherit; padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+.settings fieldset { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 16px 10px; margin: 0 0 16px; }
+.settings legend { font-weight: 600; padding: 0 6px; }
+.field { display: grid; grid-template-columns: minmax(160px, 260px) 1fr; gap: 6px 18px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.field:last-child { border-bottom: 0; }
+.field > label { font-weight: 500; padding-top: 7px; }
+.field input[type=text], .field input[type=number], .field select { font: inherit; width: 100%; max-width: 520px; padding: 7px 10px;
+       border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
+.field input[type=number] { max-width: 140px; }
+.pair { display: flex; gap: 8px; max-width: 520px; }
+.hint { color: var(--muted); font-size: 13px; margin: 4px 0 0; }
+.switch { display: flex; gap: 8px; align-items: center; padding-top: 7px; color: var(--muted); font-size: 14px; }
+button.primary { font: inherit; padding: 9px 18px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+button:disabled { opacity: .45; cursor: default; }
+@media (max-width: 640px) { .field { grid-template-columns: 1fr; } }

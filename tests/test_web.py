@@ -60,7 +60,6 @@ def test_an_empty_store_and_a_foreign_host(tmp_path: Path) -> None:
 
 import asyncio
 import time
-from types import SimpleNamespace
 
 import pytest
 
@@ -74,7 +73,8 @@ LOCAL = {"origin": "http://localhost"}
 class FakeSession:
     def __init__(self, home: Path) -> None:
         self.store = Store(load_config(home).store_file)
-        self.config = SimpleNamespace(browser_profile=home / "profile")
+        self.home = home
+        self.config = load_config(home)
         self.browsers = 0
         self.sent: list[str] = []
         self.release = asyncio.Event()
@@ -97,6 +97,12 @@ class FakeSession:
 
     async def read(self, log):
         return 4
+
+    def change_setting(self, name: str, value: str) -> None:
+        from aihawk.profile import save_setting
+
+        save_setting(self.config, name, value)
+        self.config = load_config(self.home)
 
     def close(self) -> None:
         self.store.close()
@@ -173,3 +179,44 @@ def test_the_page_says_which_answers_are_missing(tmp_path: Path) -> None:
     store.close()
     with TestClient(make_app(tmp_path, Runner(tmp_path, FakeSession)), base_url="http://localhost") as client:
         assert "Before applying" not in client.get("/").text
+
+
+# Settings and questions.
+
+
+def test_settings_show_what_is_set_and_save_what_changed(web) -> None:
+    client, _, _ = web
+    page = client.get("/settings").text
+    assert 'name="max_browsers" value="5"' in page and "Tailor every resume" in page
+    form = {"places": "Princeton, NJ", "exclude": "Senior", "remote": "only", "max_age_days": "20", "level": "entry",
+            "experience_years": "0", "years_allowance": "1", "tailor_every_application": "on", "max_browsers": "3", "max_per_site": "2"}
+    page = client.post("/settings", data=form, headers=LOCAL).text
+    assert "Saved:" in page and "Find more jobs" in page
+    assert 'name="max_browsers" value="3"' in page and 'value="only" selected' in page and 'value="entry" selected' in page
+    assert 'name="tailor_every_application" value="on" checked' in page
+    assert 'name="experience_years" value="0"' in page
+
+
+def test_settings_refuse_what_would_not_load(web) -> None:
+    client, _, _ = web
+    page = client.post("/settings", data={"max_browsers": "99", "max_per_site": "2", "remote": "on", "level": "any", "max_age_days": "15", "years_allowance": "2"}, headers=LOCAL).text
+    assert "Windows at once: type a whole number from 1 to 8." in page and 'name="max_browsers" value="5"' in page
+
+
+def test_questions_are_answered_from_the_page(web) -> None:
+    client, runner, _ = web
+    page = client.get("/questions").text
+    assert "Do you need visa sponsorship?" in page and "salary" in page.lower()
+    form = {"sponsorship": "no", "work_country": "United States", "q:salary_expectation": "Open to discussion", "new_name": "LinkedIn", "new_value": "linkedin.com/in/jane"}
+    page = client.post("/questions", data=form, headers=LOCAL).text
+    assert "4 answers saved." in page
+    assert 'value="United States"' in page and 'value="Open to discussion"' in page and "linkedin.com/in/jane" in page
+    assert "Before applying" not in client.get("/").text
+
+
+def test_another_site_cannot_change_settings_or_answers(web) -> None:
+    client, _, _ = web
+    evil = {"origin": "https://evil.example"}
+    assert client.post("/settings", data={"max_browsers": "1"}, headers=evil).status_code == 403
+    assert client.post("/questions", data={"sponsorship": "yes"}, headers=evil).status_code == 403
+    assert 'name="max_browsers" value="5"' in client.get("/settings").text

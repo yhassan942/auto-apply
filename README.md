@@ -45,7 +45,8 @@ and answers do not say stops unsent; press `Q` (Shift+Q) to answer its questions
 
 **Web app (being built):** `docker/start.sh --web` (Windows: `docker\start.ps1 --web`), then open http://localhost:8080.
 It lists your jobs with their fit and status; tick jobs and apply, start or stop Autopilot, find more jobs, and watch
-each window's progress live. Forms sent from the page go without a review stop, as with Autopilot. It is served from your
+each window's progress live. Settings and Questions (the common form questions, visa sponsorship, the questions
+forms stopped on, and your other answers) are pages of their own. Forms sent from the page go without a review stop, as with Autopilot. It is served from your
 computer only, and only its own page can start anything.
 
 Watch the browser at http://localhost:6080. [docs/FOLDERS.md](docs/FOLDERS.md) maps what lives where, including your own

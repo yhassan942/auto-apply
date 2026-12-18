@@ -220,6 +220,10 @@ async def install_resume(client: Gateway, config: Config, path: Path, store: Sto
     return profile
 
 
+# The settings typed as text that are whole numbers in the settings file.
+WHOLE_NUMBER_SETTINGS = ("max_age_days", "max_browsers", "max_per_site", "experience_years", "years_allowance")
+
+
 def save_setting(config: Config, name: str, value: str) -> None:
     """One setting as the Settings screen changes it. `places` and `exclude` are lists written with commas; the others are read
     as they stand, and an empty one goes back to its default. The titles are not among them: they come from the resume."""
@@ -238,7 +242,7 @@ def save_setting(config: Config, name: str, value: str) -> None:
     elif name in ("auto_approve", "headless", "strict_answers", "verified_only", "accept_site_terms", "tailor_every_application"):
         settings[name] = value.strip().lower() in ("on", "true", "yes")
     elif value.strip():
-        settings[name] = int(value) if name in ("max_age_days", "max_browsers", "max_per_site") and value.strip().isdigit() else value.strip()
+        settings[name] = int(value) if name in WHOLE_NUMBER_SETTINGS and value.strip().isdigit() else value.strip()
     else:
         settings.pop(name, None)
     # Refused here, before the file changes: a setting that would not load must not stop the next start.
