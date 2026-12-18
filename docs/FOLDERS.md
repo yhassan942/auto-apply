@@ -56,4 +56,5 @@ grouping.
 | **The AI model** | `llm.py` | Calls any provider (DeepSeek here) straight from your machine. |
 | **Follow-up** | `outreach.py` | Drafts a short note to the recruiter for you to send yourself. |
 | **The terminal screens** | `tui.py`, `screens.py`, `session.py` | The terminal app (`tui.py`), its dialogs (`screens.py`), and the search session they drive (`session.py`). |
+| **The web app** | `web/server.py`, `web/pages/`, `web/static/` | The same work in a browser page served from this computer only (`aihawk --web`): the server, its HTML pages, and their style. |
 | **Costs and diagnostics** | `usage.py`, `telemetry.py`, `errors.py`, `text.py` | Token costs, usage counted locally only, error reports kept on your Mac, and text clean-up. |

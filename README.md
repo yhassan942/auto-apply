@@ -43,6 +43,9 @@ finish. Forms that need you (a captcha, a question your answers do not settle) a
 **Questions:** AIHawk never guesses an answer (`strict_answers`, on by default). A form that asks something your resume
 and answers do not say stops unsent; press `Q` (Shift+Q) to answer its questions once, and the job is sent again.
 
+**Web app (being built):** `docker/start.sh --web` (Windows: `docker\start.ps1 --web`), then open http://localhost:8080.
+For now it lists your jobs with their fit and status; applying from it comes next. It is served from your computer only.
+
 Watch the browser at http://localhost:6080. [docs/FOLDERS.md](docs/FOLDERS.md) maps what lives where, including your own
 data in `~/.aihawk/`.
 

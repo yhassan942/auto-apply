@@ -19,9 +19,15 @@ from aihawk.plugins import PluginError
 @click.option("--usage", is_flag=True, help="Print the tokens and the cost of the model calls so far, and exit.")
 @click.option("--recheck", is_flag=True, help="Check every scored job again: set aside repeats, closed postings and sign-in walls, mark the open ones, and exit.")
 @click.option("--record", "record_url", metavar="URL", help="Open URL in the browser and save each page as you fill the form yourself (no AI). Stop before Submit.")
+@click.option("--web", is_flag=True, help="Open AIHawk's web app at http://localhost:8080 instead of the terminal screen.")
 @click.argument("resume", required=False, type=click.Path(exists=True, dir_okay=False, path_type=Path))
-def main(resume: Path | None, usage: bool, recheck: bool, record_url: str | None) -> None:
+def main(resume: Path | None, usage: bool, recheck: bool, record_url: str | None, web: bool) -> None:
     """Give it your resume, get the jobs that fit, select them and apply."""
+    if web:
+        from aihawk.web.server import serve
+
+        serve(default_home().resolve())
+        return
     if recheck:
         _recheck()
         return

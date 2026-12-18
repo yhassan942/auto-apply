@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Jobs · AIHawk{% endblock %}
+{% block main %}
+<form class="filters" method="get" action="/">
+  <input type="search" name="q" value="{{ search }}" placeholder="Search title, company or place" aria-label="Search">
+  <select name="status" aria-label="Status" onchange="this.form.submit()">
+    <option value="">All jobs ({{ total }})</option>
+    {% for name, word, count in statuses %}
+    <option value="{{ name }}" {% if name == status %}selected{% endif %}>{{ word }} ({{ count }})</option>
+    {% endfor %}
+  </select>
+  <button type="submit">Show</button>
+</form>
+
+<p class="found">{{ found }} job{{ "" if found == 1 else "s" }}{% if pages > 1 %} · page {{ page }} of {{ pages }}{% endif %}</p>
+
+{% if rows %}
+<div class="table">
+<table>
+  <thead>
+    <tr><th class="num">Fit</th><th>Role</th><th>Company</th><th>Location</th><th>Status</th></tr>
+  </thead>
+  <tbody>
+  {% for job in rows %}
+    <tr>
+      <td class="num">{{ job.score }}</td>
+      <td><a href="{{ job.url }}" target="_blank" rel="noopener noreferrer">{{ job.title }}</a>{% if job.note %}<div class="note clamp" title="{{ job.note }}">{{ job.note }}</div>{% endif %}</td>
+      <td>{{ job.company }}</td>
+      <td><div class="clamp" title="{{ job.location }}">{{ job.location }}</div></td>
+      <td><span class="status status-{{ job.status }}">{{ job.status_word }}</span></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+{% if total %}<p class="empty">No jobs match. <a href="/">Show all jobs</a></p>
+{% else %}<p class="empty">No jobs here yet. Jobs appear once AIHawk has found and scored some.</p>{% endif %}
+{% endif %}
+
+{% if pages > 1 %}
+<nav class="pages">
+  {% if page > 1 %}<a href="?q={{ search|urlencode }}&status={{ status }}&page={{ page - 1 }}">← Previous</a>{% endif %}
+  {% if page < pages %}<a href="?q={{ search|urlencode }}&status={{ status }}&page={{ page + 1 }}">Next →</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}
