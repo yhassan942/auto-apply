@@ -40,6 +40,9 @@ powershell -ExecutionPolicy Bypass -File docker\start.ps1 /resumes/resume.pdf
 browser window kept busy and more jobs scored as it goes. Press `A` again to stop: no new form starts, and the open ones
 finish. Forms that need you (a captcha, a question your answers do not settle) are skipped and listed under `s`.
 
+**Questions:** AIHawk never guesses an answer (`strict_answers`, on by default). A form that asks something your resume
+and answers do not say stops unsent; press `Q` (Shift+Q) to answer its questions once, and the job is sent again.
+
 Watch the browser at http://localhost:6080. [docs/FOLDERS.md](docs/FOLDERS.md) maps what lives where, including your own
 data in `~/.aihawk/`.
 

@@ -1911,7 +1911,7 @@ def test_every_reason_a_form_stops_for_has_plain_words_and_an_unknown_one_does_n
     for reason in (*BLOCKED_BY, "stuck", "no_code", "mailbox_signed_out", "never_clicked", "form_not_loaded", "refused_by_form", "browser_did_not_open", "browser_not_ready"):
         assert reason in WHY_NOT_SENT, reason
     assert why_not_sent("captcha") == "a captcha stopped it"
-    assert why_not_sent("missing_info") == "a required answer is missing: press e, Your answers"
+    assert why_not_sent("missing_info") == "a form asked something your answers do not say: press Q to answer it, and the job goes again"
     assert why_not_sent("APIConnectionError") == "the AI service gave an error"
     assert why_not_sent("KeyError") == "something went wrong"
     assert why_not_sent("") == ""
@@ -3515,5 +3515,34 @@ def test_the_common_questions_are_asked_once_before_the_first_batch_and_kept(hom
             # Not asked before the next batch.
             await pilot.press("a")
             await wait_for_screen(pilot, SendBatch)
+
+    asyncio.run(run())
+
+
+def test_q_asks_the_questions_forms_stopped_on_and_sends_those_jobs_again(home: Path, resume: Path, restored_apply: Any) -> None:
+    calls: list[Any] = []
+
+    async def run() -> None:
+        app = scripted_app(home, resume)
+        fake_apply(app, [Outcome("submitted", "ok")], calls)
+        async with app.run_test(size=(140, 40)) as pilot:
+            await settle(pilot, app)
+            store = app.session.store
+            job = app.current()
+            assert job is not None
+            store.set_status(job.job.id, "blocked", "stopped", "missing_info")
+            store.set_missing(job.job.id, ("Can you work on-site 5 days a week? (Yes / No)",))
+            await pilot.press("Q")
+            await wait_for_screen(pilot, TextPrompt)
+            assert "on-site 5 days" in str(app.screen.query_one("#question", Static).content)
+            await pilot.press(*"Yes", "enter")
+            await pilot.pause(0.3)
+            await wait_for_apply(pilot, app)
+            assert store.answers()["Can you work on-site 5 days a week? (Yes / No)"] == "Yes"
+            assert "Can you work on-site 5 days a week? (Yes / No): Yes" in calls[0]["answers"]
+            assert store.get(job.job.id).status == "submitted"
+            await pilot.press("Q")
+            await pilot.pause(0.2)
+            assert "No questions are waiting for you." in app.query_one(Said).said
 
     asyncio.run(run())

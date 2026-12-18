@@ -292,6 +292,8 @@ class Stored:
     # What the check before scoring found (liveness.verdicts): "open" when the site said so, "unclear" when it could not
     # tell, empty when the job was never checked.
     checked: str = ""
+    # When a form stopped for missing information: each question it asked that the CV and answers did not answer.
+    missing: tuple[str, ...] = ()
 
 
 def _now() -> str:
@@ -403,6 +405,9 @@ class Store:
             self._db.commit()
         if "checked" not in columns:
             self._db.execute("ALTER TABLE jobs ADD COLUMN checked TEXT")
+            self._db.commit()
+        if "missing" not in columns:
+            self._db.execute("ALTER TABLE jobs ADD COLUMN missing TEXT")
             self._db.commit()
         self._db.execute("CREATE INDEX IF NOT EXISTS jobs_key ON jobs (key)")
         # A store from before scores were kept by their basis gets the column; its rows are stamped by stamp_scores.
@@ -572,7 +577,7 @@ class Store:
 
     @classmethod
     def _stored(cls, row: sqlite3.Row) -> Stored:
-        return Stored(cls._job(row), row["status"], row["score"], row["note"], row["checked"] or "")
+        return Stored(cls._job(row), row["status"], row["score"], row["note"], row["checked"] or "", tuple(json.loads(row["missing"] or "[]")))
 
     def sent(self) -> list[Sent]:
         """Every job tried, the newest first."""
@@ -937,6 +942,28 @@ class Store:
         """What the check before scoring found for each job, by id: "open" or "unclear"."""
         self._db.executemany("UPDATE jobs SET checked = ? WHERE id = ?", [(verdict, job_id) for job_id, verdict in checks.items()])
         self._db.commit()
+
+    def set_missing(self, job_id: str, questions: tuple[str, ...]) -> None:
+        """The questions a form stopped on, for the person to answer; none clears them."""
+        self._db.execute("UPDATE jobs SET missing = ? WHERE id = ?", (json.dumps(list(questions)) if questions else None, job_id))
+        self._db.commit()
+
+    def questions_for_person(self) -> dict[str, list[Stored]]:
+        """Each question a form stopped on that no answer settles yet, with the jobs waiting for it, the first asked first."""
+        answered = {name.strip().lower() for name, value in self.answers().items() if value.strip()}
+        waiting: dict[str, list[Stored]] = {}
+        for row in self._db.execute("SELECT * FROM jobs WHERE status = 'blocked' AND missing IS NOT NULL ORDER BY updated").fetchall():
+            item = self._stored(row)
+            for question in item.missing:
+                if question.strip().lower() not in answered:
+                    waiting.setdefault(question, []).append(item)
+        return waiting
+
+    def ready_to_retry(self) -> list[Stored]:
+        """The jobs a form stopped on for missing information whose every question now has an answer."""
+        answered = {name.strip().lower() for name, value in self.answers().items() if value.strip()}
+        rows = self._db.execute("SELECT * FROM jobs WHERE status = 'blocked' AND missing IS NOT NULL ORDER BY updated").fetchall()
+        return [item for item in map(self._stored, rows) if all(question.strip().lower() in answered for question in item.missing)]
 
     def set_description(self, job_id: str, description: str) -> None:
         self._db.execute("UPDATE jobs SET description = ?, updated = ? WHERE id = ?", (description, _now(), job_id))

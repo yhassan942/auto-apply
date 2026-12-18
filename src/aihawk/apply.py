@@ -68,6 +68,8 @@ NO_CODE = "No code arrived in the mailbox."
 BLOCKED_BY = ("captcha", "login", "closed", "broken_page", "missing_info", "other")
 STUCK = "stuck"
 TOO_LONG_A_FORM = "too_long"
+# The most questions one form may leave for the person, as finish_form names them.
+MOST_MISSING = 12
 # A form stopped by max_cost_per_application.
 OVER_BUDGET = "over_budget"
 # Told to the model once a form has cost max_cost_per_application; the form is ended unsent only at HARD_STOP times that.
@@ -96,7 +98,7 @@ WHY_NOT_SENT = {
     "terms": "the site asks you to accept its applicant terms (turn on Accept site terms in Settings)",
     "closed": "the posting is closed",
     "broken_page": "the page did not work",
-    "missing_info": "a required answer is missing: press e, Your answers",
+    "missing_info": "a form asked something your answers do not say: press Q to answer it, and the job goes again",
     STUCK: "it went in circles",
     TOO_LONG_A_FORM: "the form took too many steps",
     "needs_you": "the site wants you to sign in: press o to open it",
@@ -224,6 +226,13 @@ FINISH_TOOL = {
                 "summary": {"type": "string", "description": "What you wrote in each field, or why you are blocked."},
                 "submit_selector": {"type": "string", "description": "CSS selector of the control that sends the form; empty unless ready."},
                 "made_account": {"type": "boolean", "description": "True only if you created a candidate account on this site just now."},
+                "missing_questions": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "With blocked_by missing_info: each required question the CV and the answers do not answer, "
+                    "in the form's own words and with its choices when it has them, e.g. \"Are you willing to work on-site 5 days "
+                    "a week? (Yes / No)\". Empty otherwise.",
+                },
             },
         },
     },
@@ -341,6 +350,8 @@ class Outcome:
     # When the watch stopped the run for going round in circles: how (repeat | judge), at which turn, and the count of each tool
     # name in its last calls. For the makers, with nothing of the person, the job or the page: see _Watch._stopped.
     stuck: dict[str, Any] | None = None
+    # With missing_info: each question the form asked that the CV and answers did not answer, for the person to answer.
+    missing: tuple[str, ...] = ()
 
     @property
     def needs_mail(self) -> bool:
@@ -359,6 +370,8 @@ class Report:
     made_account: bool = False
     steps: int = 0
     stuck: dict[str, Any] | None = None
+    # With missing_info: each question the CV and answers did not answer, as the form asks it.
+    missing: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -484,7 +497,7 @@ reading the page again after them, never by assuming they worked.
 PLAUSIBLE_RULE = SYSTEM[SYSTEM.index("- Where they say nothing"):SYSTEM.index("Leave optional fields empty.") + len("Leave optional fields empty.")]
 STRICT_RULE = """\
 - Where they say nothing about a required field, do not answer it: call finish_form with status blocked, blocked_by
-  missing_info, and name every such field in the summary, each as the form asks it. Never write "Please see my attached
+  missing_info, and list every such question in missing_questions, each as the form asks it with its choices. Never write "Please see my attached
   CV", a salary, a date, a yes to relocating or travelling, or a cover letter the texts do not give. Only these are filled
   without the texts: the company's careers site as how they heard of the job, "prefer not to say" for pronouns or a title,
   the CV file in the resume field. Leave optional fields empty."""
@@ -510,7 +523,7 @@ def finish_tool() -> dict[str, Any]:
     tool["function"]["parameters"]["properties"]["blocked_by"]["description"] = (
         "none when ready. When blocked, what stopped you: captcha (a puzzle or image challenge), login (an account you cannot "
         "make or sign in to), closed (the posting is closed or gone), broken_page (the page does not work), missing_info (any "
-        "required field the CV and the answers do not answer: name each one in the summary), other."
+        "required field the CV and the answers do not answer: list each one in missing_questions), other."
     )
     return tool
 
@@ -858,6 +871,7 @@ async def fill_form(
                 return Report(
                     str(arguments.get("status", "")), str(arguments.get("summary", "")), str(arguments.get("submit_selector", "")),
                     str(arguments.get("blocked_by") or ""), bool(arguments.get("made_account")), watch.turns,
+                    missing=_questions(arguments.get("missing_questions")),
                 )
             if name == TYPING_TOOL and isinstance(arguments.get("text"), str):
                 # Written for the person: never an em dash, whatever the model wrote; and never longer than the limit.
@@ -1656,7 +1670,16 @@ async def _control(session: Browser, expression: str) -> str:
 def _not_ready(report: Report) -> Outcome:
     """A form the model ended without a send control: blocked, by what it named."""
     reason = "other" if report.blocked_by in ("", "none") else report.blocked_by
-    return Outcome("blocked", report.summary, made_account=report.made_account, reason=reason, steps=report.steps, stuck=report.stuck)
+    missing = report.missing if reason == "missing_info" else ()
+    return Outcome("blocked", report.summary, made_account=report.made_account, reason=reason, steps=report.steps, stuck=report.stuck, missing=missing)
+
+
+def _questions(value: Any) -> tuple[str, ...]:
+    """The missing questions finish_form named: plain, each once, at most MOST_MISSING."""
+    if not isinstance(value, list):
+        return ()
+    said = (" ".join(str(item).split())[:300] for item in value if isinstance(item, str))
+    return tuple(dict.fromkeys(question for question in said if question))[:MOST_MISSING]
 
 
 async def _approved(

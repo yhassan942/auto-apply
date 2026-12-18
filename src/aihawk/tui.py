@@ -219,6 +219,7 @@ class AIHawk(App[None]):
         Binding("t", "tailor", "Tailor"),
         Binding("a", "apply", "Apply"),
         Binding("A", "autopilot", "Autopilot"),
+        Binding("Q", "questions", "Questions", show=False),
         Binding("s", "sent", "Sent"),
         Binding("o", "open_link", show=False),
         Binding("e", "settings", "Settings"),
@@ -1341,6 +1342,45 @@ class AIHawk(App[None]):
             self.push_screen(StopSending(), lambda quit: quit and self.exit())
         else:
             self.exit()
+
+    def action_questions(self) -> None:
+        self.answer_questions()
+
+    @work(exclusive=True, group="questions")
+    async def answer_questions(self) -> None:
+        """The questions forms stopped on that no answer settles yet, each asked once for every job waiting on it. An answer is
+        kept with the others, so later forms use it too, and the jobs whose every question is then answered go again: now, or
+        with Autopilot when it runs."""
+        store = self.session.store
+        waiting = store.questions_for_person()
+        if not waiting:
+            self.say("No questions are waiting for you.")
+            return
+        self.say(f"{len(waiting)} question{'' if len(waiting) == 1 else 's'} from forms. Enter on an empty line skips one, Esc stops.")
+        for question, items in waiting.items():
+            companies = ", ".join(dict.fromkeys(clipped(item.job.company, 30).plain for item in items))
+            hint = f"Asked by {companies} · Enter saves · empty Enter skips · Esc stops"
+            answer = await self.push_screen_wait(TextPrompt(question, value="", hint=hint))
+            if answer is None:
+                break
+            if answer:
+                store.set_answer(question, answer)
+        ready = store.ready_to_retry()
+        if not ready:
+            self.say("Answers saved. No job has all its questions answered yet.")
+        elif self.autopiloting:
+            self.say(f"Answers saved: Autopilot sends {len(ready)} job{'' if len(ready) == 1 else 's'} again next.")
+        elif self.applying():
+            self.say(f"Answers saved: {len(ready)} job{'s go' if len(ready) != 1 else ' goes'} again with the next batch or Autopilot.")
+        else:
+            self.say(f"Answers saved: sending {len(ready)} job{'' if len(ready) == 1 else 's'} again.")
+            self.retry_answered(ready)
+
+    @work(exclusive=True, group="apply")
+    async def retry_answered(self, ready: list[Stored]) -> None:
+        results = await self.send(ready)
+        if results:
+            self.say(self.summary([outcome for _, outcome in results]))
 
     def action_autopilot(self) -> None:
         if self.autopiloting:

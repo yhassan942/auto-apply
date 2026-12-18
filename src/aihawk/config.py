@@ -185,7 +185,7 @@ class Config:
     auto_approve: bool = False
     # Whether a required field the CV and the answers do not answer ends the form as missing information, instead of being
     # given the most plausible answer. For applying on someone else's behalf, where nothing may be guessed in their name.
-    strict_answers: bool = False
+    strict_answers: bool = True
     # Whether the applications run with no window on the screen. A sign-in, the recorder and the mail always show one.
     headless: bool = False
     # The list shows only the jobs their own site confirmed open (liveness.verdicts), not the ones it could not tell.
@@ -649,7 +649,7 @@ def load_config(workspace: Path) -> Config:
         level=_level(raw.get("level")),
         experience_years=_experience(raw.get("experience_years")),
         years_allowance=_whole(raw.get("years_allowance", YEARS_ALLOWANCE), "years_allowance", 0, 20),
-        strict_answers=_flag(raw.get("strict_answers", False), "strict_answers"),
+        strict_answers=_flag(raw.get("strict_answers", True), "strict_answers"),
         filters=Filters(
             _words(filters.get("include"), "filters.include"),
             _words(filters.get("exclude"), "filters.exclude"),

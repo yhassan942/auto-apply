@@ -20,8 +20,11 @@ def test_home_from_the_environment(monkeypatch, tmp_path):
 
 def test_strict_answers_is_a_flag(tmp_path):
     config = load_config(tmp_path)
-    assert config.strict_answers is False
-    save_setting(config, "strict_answers", "on")
+    # On unless turned off: nothing is guessed.
+    assert config.strict_answers is True
+    save_setting(config, "strict_answers", "off")
+    assert load_config(tmp_path).strict_answers is False
+    save_setting(load_config(tmp_path), "strict_answers", "on")
     assert load_config(tmp_path).strict_answers is True
 
 

@@ -482,6 +482,10 @@ class Session:
         taken: set[str] = set()
 
         def best() -> Stored | None:
+            # A job that stopped on questions the person has since answered goes again first: it was chosen already.
+            for item in self.store.ready_to_retry():
+                if item.job.id not in taken:
+                    return item
             for item in self.store.all():
                 if item.status != "scored" or item.job.id in taken:
                     continue
@@ -764,6 +768,7 @@ class Session:
             self.store.set_account(host, email)
         self.store.set_status(item.job.id, outcome.status, outcome.summary, outcome.reason)
         self.store.set_proof(item.job.id, outcome.proof)
+        self.store.set_missing(item.job.id, outcome.missing if outcome.status == "blocked" else ())
 
 
 # One window for any one company: a code a site mails is then told apart by its company. How many may share one application
