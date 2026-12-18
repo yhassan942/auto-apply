@@ -204,7 +204,7 @@ def test_settings_refuse_what_would_not_load(web) -> None:
 
 
 def test_questions_are_answered_from_the_page(web) -> None:
-    client, runner, _ = web
+    client, _, _ = web
     page = client.get("/questions").text
     assert "Do you need visa sponsorship?" in page and "salary" in page.lower()
     form = {"sponsorship": "no", "work_country": "United States", "q:salary_expectation": "Open to discussion", "new_name": "LinkedIn", "new_value": "linkedin.com/in/jane"}
