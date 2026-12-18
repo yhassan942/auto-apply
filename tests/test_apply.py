@@ -1357,10 +1357,26 @@ def test_a_form_that_runs_past_its_turns_or_tokens_is_ended_unsent(tmp_path: Pat
     assert "left for you" in by_turns.summary
 
 
-def test_a_workday_form_gets_lower_limits_and_its_older_readings_cut() -> None:
+def test_a_form_at_its_dollar_cap_is_told_to_finish_and_ended_only_at_twice_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from aihawk.apply import LIMITS, OVER_BUDGET, Limits
+
+    monkeypatch.setattr(apply_module.SPEND, "note", lambda model, usage: 0.10)
+    model = Snapshots(*[[tool_call("browser_read_text", f"c{n}", selector=f"#part{n}")] for n in range(40)])
+    token = LIMITS.set(Limits(dollars=0.25))
+    try:
+        stopped = run(model, ScriptedBrowser(), tmp_path / "a.png")
+    finally:
+        LIMITS.reset(token)
+    # Told to finish at 0.25 (after 3 turns), ended unsent only at twice that (after 5).
+    assert (stopped.status, stopped.reason, stopped.steps) == ("blocked", OVER_BUDGET, 5)
+    assert "max_cost_per_application" in stopped.summary
+    assert sum(apply_module.HURRY == message.get("content") for message in model.seen[-1] if isinstance(message, dict)) == 1
+
+
+def test_a_workday_form_keeps_the_settings_and_has_its_older_readings_cut() -> None:
     from aihawk.apply import LIMITS, Limits, limits_for
 
-    assert limits_for("workday", 60, 1_500_000) == Limits(30, 150_000, trim=True)
+    assert limits_for("workday", 60, 1_500_000) == Limits(60, 1_500_000, trim=True)
     # A lower setting of the person's stands; other sites keep the settings and the whole history.
     assert limits_for("workday", 20, 100_000) == Limits(20, 100_000, trim=True)
     assert limits_for("greenhouse", 60, 1_500_000) == Limits(60, 1_500_000)

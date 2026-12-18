@@ -43,8 +43,13 @@ DEFAULT_MAX_PER_SITE = 2
 # The most postings one company keeps in a search's list (repeats.py); 0 for no limit.
 DEFAULT_MAX_PER_COMPANY = 5
 # The most one form may take of the model before it is left for the person: turns, and tokens sent in all.
-DEFAULT_MAX_FORM_TURNS = 40
-DEFAULT_MAX_FORM_TOKENS = 400_000
+# A safety net against a run that loops, far above what a real form takes: the dollar cap is what ends a long form.
+DEFAULT_MAX_FORM_TURNS = 150
+DEFAULT_MAX_FORM_TOKENS = 5_000_000
+# When one application is told to finish with what it has, and the most all applying may spend in one day, in dollars; 0 is no
+# limit. Neither cuts off a form for its cost before it is told to finish.
+DEFAULT_MAX_COST_PER_APPLICATION = 0.0
+DEFAULT_DAILY_BUDGET = 0.0
 # What is done with a site that wants its own sign-in before its form (Workday, Oracle, Y Combinator's Work at a Startup,
 # Wellfound, LinkedIn, Indeed): left for the person (needs_you), or tried like any other (try).
 WALLED_SITES = ("needs_you", "try")
@@ -52,7 +57,7 @@ WALLED_SITES = ("needs_you", "try")
 WALLED_NAMES = ("workday", "oracle", "ycombinator", "wellfound", "linkedin", "indeed", "jobicy", "successfactors", "eightfold")
 ANY_WALLED = "*"
 # Workday is tried: its account is made and signed in to by code, with no model turn (signin.py). Oracle and Eightfold are tried
-# too, since 2026-12-07: a form there is capped at 40 turns and 250,000 tokens (apply.ACCOUNT_SITE_LIMITS) and ended once it
+# too, since 2026-12-07: a form there has its older readings cut (apply.TRIMMED_SITES), stops at max_cost_per_application, and ends once it
 # stops changing the page, where the runs before went to 1.5 million; and the first way in the agent gets through is learned
 # and replayed with no model on every company on that vendor (replay.py). The rest wait for the person.
 DEFAULT_WALLED = {ANY_WALLED: "needs_you", "workday": "try", "oracle": "try", "eightfold": "try"}
@@ -198,6 +203,8 @@ class Config:
     # The most one form may take of the model: turns, and tokens sent in all.
     max_form_turns: int = DEFAULT_MAX_FORM_TURNS
     max_form_tokens: int = DEFAULT_MAX_FORM_TOKENS
+    max_cost_per_application: float = DEFAULT_MAX_COST_PER_APPLICATION
+    daily_budget: float = DEFAULT_DAILY_BUDGET
     # A site that wants its own sign-in before its form, by its name in WALLED_NAMES ("*" for the others): needs_you (not
     # opened, listed for the person) or try.
     walled_sites: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_WALLED))
@@ -373,6 +380,12 @@ def _whole(value: object, name: str, low: int, high: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or not (low <= value <= high):
         raise ConfigError(f"{name} must be a whole number from {low:,} to {high:,}, not {value!r}")
     return value
+
+
+def _dollars(value: object, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1000:
+        raise ConfigError(f"{name} must be an amount in dollars from 0 (no limit) to 1000, not {value!r}")
+    return float(value)
 
 
 def _walled(value: object) -> dict[str, str]:
@@ -619,6 +632,8 @@ def load_config(workspace: Path) -> Config:
         short_typing_wpm=_wpm(raw.get("short_typing_wpm", DEFAULT_SHORT_TYPING_WPM), "short_typing_wpm", MAX_SHORT_TYPING_WPM, "typing_wpm"),
         max_form_turns=_whole(raw.get("max_form_turns", DEFAULT_MAX_FORM_TURNS), "max_form_turns", 5, 500),
         max_form_tokens=_whole(raw.get("max_form_tokens", DEFAULT_MAX_FORM_TOKENS), "max_form_tokens", 20_000, 20_000_000),
+        max_cost_per_application=_dollars(raw.get("max_cost_per_application", DEFAULT_MAX_COST_PER_APPLICATION), "max_cost_per_application"),
+        daily_budget=_dollars(raw.get("daily_budget", DEFAULT_DAILY_BUDGET), "daily_budget"),
         walled_sites=_walled(raw.get("walled_sites")),
         max_browsers=_browsers(raw.get("max_browsers", DEFAULT_MAX_BROWSERS)),
         max_per_site=_per_site(raw.get("max_per_site", DEFAULT_MAX_PER_SITE)),

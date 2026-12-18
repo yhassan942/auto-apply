@@ -309,3 +309,23 @@ def test_jobs_above_the_persons_level_are_set_aside_before_the_model_reads_them(
     assert read_by_model == ["fits"]
     assert sorted(item.job.id for item in session.store.with_status("too_senior")) == ["asks", "senior"]
     assert said == ["Of 3 jobs, 1 were above your level: left out.", "Of 2 jobs, 1 were above your level: left out."]
+
+
+def test_no_application_starts_once_the_daily_budget_is_spent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "aihawk.yaml").write_text("daily_budget: 1.0\n", encoding="utf-8")
+    session = session_with(tmp_path, 2)
+    session.store.add_usage(("application", "p000", "m", 100, 0, 10, 0.60))
+    session.store.add_usage(("scoring", "", "m", 100, 0, 10, 5.0))
+    assert not session.budget_spent()
+    session.store.add_usage(("application", "p001", "m", 100, 0, 10, 0.45))
+    assert session.budget_spent()
+    started: list[str] = []
+
+    async def never(*args: Any, **kwargs: Any) -> Any:
+        started.append("one")
+
+    monkeypatch.setattr(session, "apply", never)
+    said: list[str] = []
+    assert asyncio.run(session.send(session.store.all(), said.append, lambda *_: None, lambda *_: None)) == []
+    assert started == []
+    assert said == ["Today's applications have cost 1.05 $, the daily budget: the 2 left wait for tomorrow."]

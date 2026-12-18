@@ -24,7 +24,7 @@ from aihawk.known import MEMORY, names
 from aihawk.level import above_level
 from aihawk.library import Library
 from aihawk.liveness import CLOSED, posting_is_closed, verdicts
-from aihawk.llm import ACCOUNT_CAUSES, SPEND, Gateway, Mark, cause, make_client, no_credit, not_answering, refused, sees_pictures, staged
+from aihawk.llm import ACCOUNT_CAUSES, SPEND, Gateway, Mark, cause, make_client, money, no_credit, not_answering, refused, sees_pictures, staged
 from aihawk.outreach import draft as draft_outreach
 from aihawk.plugins import Plugin, always_plugins, load_plugins, plugin_for
 from aihawk.preflight import NEEDS_YOU, Person, route, walled
@@ -40,6 +40,7 @@ from aihawk.signin import PROFILE_SKIPPED, Account, mailbox_reader
 from aihawk.store import SUBMITTED, Fit, Store, Stored, Variant, safe_name, write_applied
 from aihawk.tailor import base_resume, tailor
 from aihawk.telemetry import Telemetry, vendor_of
+from aihawk.usage import today_since
 
 # The decision model reads the next WIDE postings the search ranked best and scores each of them, ten to a request and six
 # requests at once (scoring.py). A round of 100 is ten requests and the descriptions, read from Hugging Face; the next rounds
@@ -450,6 +451,14 @@ class Session:
         self.store.add_variant(item.job.id, variant)
         return variant
 
+    def spent_today(self) -> float:
+        """What filling forms has cost today, in dollars."""
+        return sum(use.cost for use in self.store.usage(today_since()) if use.stage == "application")
+
+    def budget_spent(self) -> bool:
+        """Whether today's applying has reached daily_budget (never, while it is 0)."""
+        return bool(self.config.daily_budget) and self.spent_today() >= self.config.daily_budget
+
     async def send(
         self, items: list[Stored], log: Log, begin: Callable[[int, int, Stored, int], None], done: Callable[[Stored, Outcome], None],
         note: Callable[[Stored, str], None] | None = None, review: Reviewer | None = None,
@@ -471,6 +480,11 @@ class Session:
         started = 0
         try:
             while pending or running:
+                if pending and self.budget_spent():
+                    log(f"Today's applications have cost {money(self.spent_today())}, the daily budget: the {len(pending):,} left wait for tomorrow.")
+                    pending.clear()
+                    if not running:
+                        break
                 while free and pending and not (alone and running):
                     item = next((item for item in pending if room_for(item, [other for _, other in running.values()], self.config.max_per_site)), None)
                     if item is None:
@@ -592,7 +606,7 @@ class Session:
         remembered = MEMORY.set(self.store)
         # And on a site with no fill script, how its form was filled, to fill the next one there with no model (aihawk.replay).
         scripted = BOOK.set(self.store)
-        LIMITS.set(limits_for(vendor_of(host), self.config.max_form_turns, self.config.max_form_tokens))
+        LIMITS.set(limits_for(vendor_of(host), self.config.max_form_turns, self.config.max_form_tokens, self.config.max_cost_per_application))
         # Counted before the wait for the engine, so that the engine is either already coming (waited for) or not started.
         self.browsers += 1
         try:

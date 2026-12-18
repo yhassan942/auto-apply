@@ -39,7 +39,7 @@ from aihawk.drivers import Driver, driver_for
 from aihawk.form_tools import form_tools
 from aihawk.form_tools import page_rules as form_page_rules
 from aihawk.known import MEMORY, Known, answers_from
-from aihawk.llm import SPEND, Gateway, chat, not_answering, structured
+from aihawk.llm import SPEND, Gateway, chat, money, not_answering, structured
 from aihawk.quickfill import QUICK_VENDORS, STRICT, SURE_VENDORS, Filled, quick_fill, submit_control
 from aihawk.readiness import WHY_NOT_SENT as BLOCKER_WHY
 from aihawk.readiness import browser_blockers, cause_named
@@ -68,6 +68,14 @@ NO_CODE = "No code arrived in the mailbox."
 BLOCKED_BY = ("captcha", "login", "closed", "broken_page", "missing_info", "other")
 STUCK = "stuck"
 TOO_LONG_A_FORM = "too_long"
+# A form stopped by max_cost_per_application.
+OVER_BUDGET = "over_budget"
+# Told to the model once a form has cost max_cost_per_application; the form is ended unsent only at HARD_STOP times that.
+HURRY = (
+    "This application has used its budget. Finish now in as few steps as you can: fill only the required fields still empty, "
+    "with what you already know, then submit and call finish_form. Do not reread the page or revisit filled fields."
+)
+HARD_STOP = 2
 NO_CODE_REASON = "no_code"
 MAILBOX_SIGNED_OUT = "mailbox_signed_out"
 REFUSED_BY_FORM = "refused_by_form"
@@ -715,30 +723,22 @@ class Limits:
     """The most a form may take before it is ended unsent: model turns, and tokens sent to the model in all. A form that needs
     more (an Oracle form took 189 turns and 8.4 million tokens) is one for the person."""
 
-    turns: int = 40
-    tokens: int = 400_000
+    turns: int = 150
+    tokens: int = 5_000_000
+    # The most the form may cost, in dollars; 0 is no limit.
+    dollars: float = 0.0
     # Older large page readings cut to their start (_trim_readings), whatever AIHAWK_TRIM_READINGS says.
     trim: bool = False
 
 
-# Workday's pages are one large app, read again and again over five or six steps: a real dry run went past a million tokens.
-# Until its steps are filled by code, a Workday form gets this much at most, with its older readings cut.
-WORKDAY_LIMITS = Limits(turns=30, tokens=150_000, trim=True)
+# Sites whose pages are one large app, read again and again over several steps (an Oracle form once took 189 turns and 8.4
+# million tokens): their older readings are cut, so each turn costs less. How long they may run is the dollar cap's to say.
+TRIMMED_SITES = frozenset({"workday", "oracle", "eightfold", "icims", "successfactors", "taleo", "avature", "phenom", "brassring", "ukg", "dayforce"})
 
 
-# The other sites behind their own sign-in, one large app each like Workday's: an Oracle form once took 189 turns and 8.4
-# million tokens. A form there that a script did not fill gets this much at most, its readings cut.
-ACCOUNT_SITE_LIMITS = Limits(turns=40, tokens=250_000, trim=True)
-ACCOUNT_SITES = frozenset({"oracle", "eightfold", "icims", "successfactors", "taleo", "avature", "phenom", "brassring", "ukg", "dayforce"})
-
-
-def limits_for(vendor: str, turns: int, tokens: int) -> Limits:
-    """The limits of a form on `vendor`'s site: the settings, and for Workday and the other sites behind a sign-in the lower of
-    them and that site's (WORKDAY_LIMITS, ACCOUNT_SITE_LIMITS)."""
-    cap = WORKDAY_LIMITS if vendor == "workday" else ACCOUNT_SITE_LIMITS if vendor in ACCOUNT_SITES else None
-    if cap is not None:
-        return Limits(min(turns, cap.turns), min(tokens, cap.tokens), trim=True)
-    return Limits(turns, tokens)
+def limits_for(vendor: str, turns: int, tokens: int, dollars: float = 0.0) -> Limits:
+    """The limits of a form on `vendor`'s site: the settings, with older readings cut on the sites in TRIMMED_SITES."""
+    return Limits(turns, tokens, dollars, trim=vendor in TRIMMED_SITES)
 
 
 LIMITS: ContextVar[Limits | None] = ContextVar("aihawk_form_limits", default=None)
@@ -811,15 +811,24 @@ async def fill_form(
         tools = [*tools, EMAIL_CODE_TOOL]
     tried: set[str] = set()
     sent = 0
+    spent = 0.0
+    hurried = False
     # The page as the last turn that acted on it left it (FINGERPRINT); None until a turn acts.
     mark: str | None = None
     while True:
         if watch.turns >= limits.turns or sent >= limits.tokens:
             why = f"Stopped after {watch.turns} turns and {sent:,} tokens: a form this long is left for you to fill."
             return _blocked(why, TOO_LONG_A_FORM, watch.turns)
+        if limits.dollars and spent >= limits.dollars and not hurried:
+            # Money already spent on this form is lost if it stops here: it is told to finish with what it has instead.
+            hurried = True
+            messages.append({"role": "user", "content": HURRY})
+        if limits.dollars and spent >= limits.dollars * HARD_STOP:
+            why = f"Stopped after {watch.turns} turns: it cost {money(spent)}, well past max_cost_per_application, and was still not done."
+            return _blocked(why, OVER_BUDGET, watch.turns)
         asked = time.monotonic()
         response = await patiently(lambda: chat(client, model=model, messages=messages, tools=[*tools, finish_tool()]))
-        SPEND.note(model, getattr(response, "usage", None))
+        spent += SPEND.note(model, getattr(response, "usage", None))
         sent += int(getattr(getattr(response, "usage", None), "prompt_tokens", 0) or 0)
         message = response.choices[0].message
         clock.model(time.monotonic() - asked, getattr(response, "usage", None), len(message.tool_calls or []))
