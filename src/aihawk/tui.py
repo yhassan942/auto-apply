@@ -25,6 +25,7 @@ from aihawk.config import MAX_BROWSERS, ConfigError, dry_run, key_page, key_vari
 from aihawk.database import DatabaseError
 from aihawk.library import LibraryError, Stopped
 from aihawk.llm import account_problem, error_name, explain, not_answering, refused
+from aihawk.questions import QUESTIONS
 from aihawk.readiness import browser_blockers
 from aihawk.scoring import NotAnswering
 from aihawk.screens import (
@@ -46,7 +47,7 @@ from aihawk.screens import (
     tailored_line,
 )
 from aihawk.session import SET_ASIDE, Session
-from aihawk.store import OWN_ANSWERS, SENT_MARKS, SENT_WORDS, SUBMITTED, Stored
+from aihawk.store import COMMON_ASKED, OWN_ANSWERS, SENT_MARKS, SENT_WORDS, SUBMITTED, Stored
 from aihawk.telemetry import vendor_of
 from aihawk.usage import report as usage_report
 
@@ -116,6 +117,7 @@ KEY_CHOICE_BODY = (
 )
 # Asked once, before the first applications: the forms answer sponsorship questions from it alone.
 NEEDS_SPONSORSHIP, WORK_AUTHORIZATION = "needs_sponsorship", "work_authorization"
+COMMON_CHOICE_HINT = "↑ ↓ choose · Enter picks · Esc stops"
 RIGHTS_QUESTION = "Do you need visa sponsorship to work in these jobs?"
 RIGHTS_BODY = (
     "Forms ask it in many ways, some of them tricky (\"given that we sponsor your visa, could you relocate?\"). AIHawk answers "
@@ -1098,6 +1100,7 @@ class AIHawk(App[None]):
             ("exclude", "Leave out", ", ".join(config.filters.exclude)),
             ("remote", "Remote jobs", REMOTE_WORDS[config.filters.remote] + " (Enter changes)"),
             ("verified_only", "Verified jobs only", "on: only jobs marked ✓, confirmed open by their site" if config.verified_only else "off: every job not known to be closed"),
+            ("common_questions", "Common form questions", "salary, start date, relocation, degree, equal-opportunity..."),
             ("accept_site_terms", "Accept site terms", "on: AIHawk accepts a site's applicant terms for you (Oracle)" if config.accept_site_terms else "off: jobs whose site asks you to accept its terms wait for you"),
             ("max_age_days", "Posted within (days)", str(config.max_age_days)),
             ("max_browsers", "Windows at once", f"{config.max_browsers} (fewer when memory is low)"),
@@ -1147,6 +1150,8 @@ class AIHawk(App[None]):
                 self.session.change_setting("remote", remote)
                 self.say(f"Remote jobs: {REMOTE_WORDS[remote]}.")
                 search_again = True
+            elif choice == "common_questions":
+                await self.ask_common_questions(again=True)
             elif choice == "accept_site_terms":
                 accepting = not self.session.config.accept_site_terms
                 self.session.change_setting("accept_site_terms", "on" if accepting else "off")
@@ -1350,6 +1355,7 @@ class AIHawk(App[None]):
 
     @work(exclusive=True, group="apply")
     async def run_autopilot(self) -> None:
+        await self.ask_common_questions()
         await self.ask_work_rights()
         body = AUTOPILOT_BODY.format(mode=AUTOPILOT_DRY if dry_run() else AUTOPILOT_LIVE)
         if await self.push_screen_wait(Choice(AUTOPILOT_QUESTION, body, AUTOPILOT_CHOICES, KEY_CHOICE_HINT)) != "go":
@@ -1387,6 +1393,7 @@ class AIHawk(App[None]):
         ready = [item for item in chosen if self.can_send(item)]
         if not ready:
             return
+        await self.ask_common_questions()
         await self.ask_work_rights()
         if not await self.push_screen_wait(SendBatch(ready, auto=self.session.config.auto_approve)):
             self.say("Nothing was sent.")
@@ -1403,6 +1410,35 @@ class AIHawk(App[None]):
             self.say(self.summary(list(ended.values())))
         # The applications used some of what lay ahead: fill it again, as a cursor move would.
         self.keep_ahead()
+
+    async def ask_common_questions(self, again: bool = False) -> None:
+        """The questions forms ask most that a CV does not answer (questions.py), each kept with the answers. Asked once before
+        the first applications, and again, with what was answered, from Settings (`again`). Enter on an empty line skips one,
+        Esc stops; a skipped one is not asked before the next applications."""
+        store = self.session.store
+        answers = store.answers()
+        if not again and answers.get(COMMON_ASKED):
+            return
+        store.set_answer(COMMON_ASKED, "yes", source="aihawk")
+        if not again:
+            self.say("A few questions forms ask, answered once so they are never guessed. Enter on an empty line skips one, Esc stops.")
+        saved = 0
+        for question in QUESTIONS:
+            now = answers.get(question.name, "")
+            if question.choices:
+                options = [(choice, choice + (" (now)" if choice == now else "")) for choice in question.choices]
+                options.append(("", "Skip" if not now else f"Clear (now: {now})"))
+                answer = await self.push_screen_wait(Choice(question.asked, question.hint, options, COMMON_CHOICE_HINT))
+            else:
+                answer = await self.push_screen_wait(
+                    TextPrompt(question.asked, placeholder=question.hint, value=now, hint="Enter saves · empty Enter skips · Esc stops")
+                )
+            if answer is None:
+                break
+            if answer != now:
+                store.set_answer(question.name, answer)
+                saved += 1
+        self.say(f"Saved {saved} answer{'' if saved == 1 else 's'}. Change them any time in Settings (e)." if saved else "No answers changed.")
 
     async def ask_work_rights(self) -> None:
         """Whether the person needs visa sponsorship, asked once before the first applications and kept with the answers: the

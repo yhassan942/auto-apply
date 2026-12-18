@@ -226,6 +226,10 @@ FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 COLUMNS = ("When", "Company", "Role", "Status", "What the page said", "Outreach draft (not sent)", "Posting", "Final address", "Screenshot", "What was filled", "Page text")
 
 
+# Kept with the answers once the common form questions (questions.py) were asked, so they are not asked before every batch.
+COMMON_ASKED = "_asked_common_questions"
+
+
 @dataclass(frozen=True)
 class Fit:
     """How well a posting fits the CV: how sure the decision model is that it is in line (0 to 1), the posting's keywords the CV
@@ -654,8 +658,9 @@ class Store:
         return seal(value, self._key_file) if name in SECRET_ANSWERS else value
 
     def answers_text(self) -> str:
-        """The answers as the model reads them: one line each, name and value."""
-        return "\n".join(f"{name}: {value}" for name, value in self.answers().items())
+        """The answers as the model reads them: one line each, name and value. A mark AIHawk keeps for itself (a name starting
+        with "_") is not one."""
+        return "\n".join(f"{name}: {value}" for name, value in self.answers().items() if not name.startswith("_"))
 
     def add_answers(self, answers: dict[str, str], source: str) -> None:
         """Answers that are new. One already there is kept: what the person said wins over what is read again from a CV."""

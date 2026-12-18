@@ -44,7 +44,7 @@ from aihawk.llm import cause, error_name, explain, refused
 from aihawk.profile import import_answers_file, install_resume, read_resume
 from aihawk.screens import Choice, Confirm, JobDetails, ReviewForm, Said, SendBatch, SentDetails, SentList, Settings, SignIn, StopSending, TextPrompt, UsageView
 from aihawk.session import Session
-from aihawk.store import Proof, Store, Stored
+from aihawk.store import COMMON_ASKED, Proof, Store, Stored
 from aihawk.tui import AIHawk
 from fakes import ScriptedBrowser, publish
 
@@ -111,6 +111,8 @@ def scripted_app(home: Path, resume: Path | None, work_rights: bool = True, **op
     if work_rights:
         # The sponsorship question is answered, as after a first batch: a test of it says so.
         app.session.store.set_answer("needs_sponsorship", "no", source="person")
+    # The common form questions were asked, as after a first batch: their own test says so.
+    app.session.store.set_answer(COMMON_ASKED, "yes", source="aihawk")
     model = ScriptedModelForApp()
     app.session._client = model
     saved = app.session.save_key
@@ -3482,3 +3484,36 @@ def test_autopilot_sends_the_scored_jobs_with_no_review_and_a_to_stop_it(home: P
 
     asyncio.run(run())
     assert sent and len(sent) == len(set(sent))
+
+
+def test_the_common_questions_are_asked_once_before_the_first_batch_and_kept(home: Path, resume: Path, restored_apply: Any) -> None:
+    from aihawk.questions import QUESTIONS
+
+    async def run() -> None:
+        app = scripted_app(home, resume)
+        app.session.store.set_answer(COMMON_ASKED, "")
+        fake_apply(app, [Outcome("submitted", "ok")], [])
+        async with app.run_test(size=(140, 40)) as pilot:
+            await settle(pilot, app)
+            await pilot.press("space", "a")
+            # The first: a typed answer.
+            await wait_for_screen(pilot, TextPrompt)
+            assert QUESTIONS[0].asked in str(app.screen.query_one("#question", Static).content)
+            await pilot.press(*"70000-85000", "enter")
+            # The second skipped with an empty Enter, the third (typed) stops them all with Esc.
+            await wait_for_screen(pilot, TextPrompt)
+            await pilot.press("enter")
+            await wait_for_screen(pilot, TextPrompt)
+            await pilot.press("escape")
+            await wait_for_screen(pilot, SendBatch)
+            await pilot.press("escape")
+            await pilot.pause(0.2)
+            answers = app.session.store.answers()
+            assert answers["salary_expectation"] == "70000-85000"
+            assert "earliest_start_date" not in answers and answers[COMMON_ASKED] == "yes"
+            assert "_asked" not in app.session.store.answers_text() and "salary_expectation: 70000-85000" in app.session.store.answers_text()
+            # Not asked before the next batch.
+            await pilot.press("a")
+            await wait_for_screen(pilot, SendBatch)
+
+    asyncio.run(run())

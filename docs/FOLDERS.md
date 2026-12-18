@@ -46,7 +46,7 @@ grouping.
 |---|---|---|
 | **Starting the app** | `cli.py`, `__main__.py`, `batch.py` | `aihawk` opens the terminal app; `aihawk-batch` runs it with no screen. |
 | **Settings and your data** | `config.py`, `store.py`, `secret.py` | Read `aihawk.yaml`; keep jobs, answers and accounts in `jobs.db`; encrypt the account password. |
-| **Reading your resume** | `profile.py` | Turns your resume into the search plan, places and contact answers, and saves Settings changes. |
+| **Reading your resume and answers** | `profile.py`, `questions.py` | Turns your resume into the search plan, places and contact answers, saves Settings changes, and lists the common form questions asked once. |
 | **Finding jobs** | `library.py`, `database.py` | Download the shared job list; search it by job titles, places and remote. |
 | **Scoring jobs** | `scoring.py` | Asks the decision model how well each job fits your resume, from 1 to 5. |
 | **Checking a job is real and in reach** | `level.py`, `repeats.py`, `liveness.py`, `preflight.py`, `employer.py` | Before a job is scored or shown: whether it is above your level, whether it repeats one already listed, whether it is still open, and whether it is behind a sign-in; then, before applying, the employer's own form. |
