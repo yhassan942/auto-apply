@@ -1,6 +1,26 @@
 {% extends "base.html" %}
 {% block title %}Jobs · AIHawk{% endblock %}
 {% block main %}
+{% if missing %}
+<p class="notice">Before applying, answer {{ missing|join(" and ") }} in the terminal screen (Settings, <kbd>e</kbd>), or forms that ask will stop for you. Answering them here comes in the next stage.</p>
+{% endif %}
+
+<section class="run" id="run" data-dry="{{ 'yes' if dry_run else 'no' }}">
+  <div class="run-head">
+    <strong id="run-what">Nothing running</strong>
+    <span id="run-counts" class="muted"></span>
+    <span class="mode {{ 'dry' if dry_run else 'live' }}">{{ "Dry run: nothing is sent" if dry_run else "Live: applications are really sent" }}</span>
+    <div class="run-buttons">
+      <button type="submit" form="jobs-form" formaction="/apply" id="apply" data-needs-choice>Apply to selected</button>
+      <form method="post" action="/autopilot" id="autopilot-form"><button id="autopilot">Start Autopilot</button></form>
+      <form method="post" action="/stop" id="stop-form" hidden><button id="stop" class="danger">Stop Autopilot</button></form>
+      <form method="post" action="/find"><button id="find">Find more jobs</button></form>
+    </div>
+  </div>
+  <ul id="run-windows" class="windows"></ul>
+  <details id="run-log-box"><summary>Log</summary><pre id="run-log"></pre></details>
+</section>
+
 <form class="filters" method="get" action="/">
   <input type="search" name="q" value="{{ search }}" placeholder="Search title, company or place" aria-label="Search">
   <select name="status" aria-label="Status" onchange="this.form.submit()">
@@ -15,14 +35,16 @@
 <p class="found">{{ found }} job{{ "" if found == 1 else "s" }}{% if pages > 1 %} · page {{ page }} of {{ pages }}{% endif %}</p>
 
 {% if rows %}
+<form id="jobs-form" method="post" action="/apply"></form>
 <div class="table">
 <table>
   <thead>
-    <tr><th class="num">Fit</th><th>Role</th><th>Company</th><th>Location</th><th>Status</th></tr>
+    <tr><th class="pick"><input type="checkbox" id="pick-all" aria-label="Select all on this page"></th><th class="num">Fit</th><th>Role</th><th>Company</th><th>Location</th><th>Status</th></tr>
   </thead>
   <tbody>
   {% for job in rows %}
     <tr>
+      <td class="pick">{% if job.status not in ("submitted", "unconfirmed") %}<input type="checkbox" name="job" value="{{ job.id }}" form="jobs-form" aria-label="Select {{ job.title }}">{% endif %}</td>
       <td class="num">{{ job.score }}</td>
       <td><a href="{{ job.url }}" target="_blank" rel="noopener noreferrer">{{ job.title }}</a>{% if job.note %}<div class="note clamp" title="{{ job.note }}">{{ job.note }}</div>{% endif %}</td>
       <td>{{ job.company }}</td>
@@ -44,4 +66,5 @@
   {% if page < pages %}<a href="?q={{ search|urlencode }}&status={{ status }}&page={{ page + 1 }}">Next →</a>{% endif %}
 </nav>
 {% endif %}
+<script src="/static/run.js"></script>
 {% endblock %}

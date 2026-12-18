@@ -40,3 +40,28 @@ td:nth-child(4) { max-width: 220px; }
 .status-walled, .status-too_senior { color: var(--warn); }
 .empty { color: var(--muted); padding: 40px 0; text-align: center; }
 .pages { display: flex; justify-content: space-between; margin-top: 14px; }
+.muted { color: var(--muted); }
+.notice { background: color-mix(in srgb, var(--warn) 14%, var(--panel)); border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line));
+          border-radius: 8px; padding: 10px 14px; margin: 0 0 14px; }
+kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+.run { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 16px; }
+.run.busy { border-color: var(--accent); }
+.run-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.run-buttons { display: flex; gap: 8px; margin-left: auto; }
+.run-buttons form { margin: 0; }
+.run button, .filters button { font: inherit; padding: 7px 12px; border-radius: 6px; border: 1px solid var(--line);
+       background: var(--panel); color: var(--ink); cursor: pointer; }
+.run button#apply { background: var(--accent); border-color: var(--accent); color: #fff; }
+.run button.danger { border-color: var(--bad); color: var(--bad); }
+.run button:disabled { opacity: .45; cursor: default; }
+.mode { font-size: 12px; padding: 2px 8px; border-radius: 999px; }
+.mode.dry { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); }
+.mode.live { background: color-mix(in srgb, var(--good) 15%, transparent); color: var(--good); }
+.windows { list-style: none; margin: 8px 0 0; padding: 0; font-size: 14px; }
+.windows li { padding: 3px 0; }
+.windows:empty { display: none; }
+details { margin-top: 8px; }
+summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+#run-log { max-height: 240px; overflow: auto; margin: 6px 0 0; padding: 8px; background: var(--bg); border-radius: 6px;
+           font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; }
+td.pick, th.pick { width: 2em; }

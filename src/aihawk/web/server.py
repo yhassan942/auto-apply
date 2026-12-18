@@ -2,26 +2,30 @@
 
 It listens on 127.0.0.1 unless AIHAWK_WEB_HOST says otherwise; in the Docker container it listens on 0.0.0.0 inside the
 container, and compose.yml publishes it on the computer's 127.0.0.1 alone. Requests are answered only for a local
-Host (TrustedHostMiddleware), so a web page elsewhere cannot reach it through a name that points here.
+Host (TrustedHostMiddleware), so a web page elsewhere cannot reach it through a name that points here, and anything that
+starts work (a POST) only from a page of its own (same_origin): another site's page cannot press its buttons.
 """
 
 from __future__ import annotations
 
 import os
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from jinja2 import Environment, PackageLoader, select_autoescape
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import Request
-from starlette.responses import HTMLResponse
+from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
+from starlette.types import ASGIApp, Receive, Scope, Send
 
-from aihawk.config import load_config
-from aihawk.store import Store, Stored
+from aihawk.store import Stored
+from aihawk.web.runner import Busy, Runner
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8080
@@ -100,27 +104,91 @@ def jobs_view(items: list[Stored], status: str = "", search: str = "", page: int
     }
 
 
-def make_app(home: Path) -> Starlette:
-    """The web app for the AIHawk folder `home`."""
+class same_origin:
+    """Every request that changes something (not GET or HEAD) refused unless it comes from a page of this server: its Origin, or
+    failing that its Referer, must name a local host. A form on another site posting here is refused."""
 
-    def jobs(request: Request) -> HTMLResponse:
-        config = load_config(home)
-        store = Store(config.store_file)
-        try:
-            items = store.all()
-        finally:
-            store.close()
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["method"] not in ("GET", "HEAD"):
+            headers = {key.decode("latin-1"): value.decode("latin-1") for key, value in scope["headers"]}
+            source = headers.get("origin") or headers.get("referer") or ""
+            host = urlsplit(source).hostname or ""
+            if (f"[{host}]" if ":" in host else host) not in LOCAL_HOSTS:
+                await PlainTextResponse("Refused: this request did not come from AIHawk's own page.", status_code=403)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+def make_app(home: Path, runner: Runner | None = None) -> Starlette:
+    """The web app for the AIHawk folder `home`. `runner` runs the work the page starts (one of its own when not given)."""
+    runner = runner or Runner(home)
+
+    async def jobs(request: Request) -> HTMLResponse:
+        # The runner's session store, on this event loop thread (see Runner): a store opened per page would clear the answers
+        # of a form still running.
+        items = runner.session.store.all()
         try:
             page = int(request.query_params.get("page", "1"))
         except ValueError:
             page = 1
         view = jobs_view(items, request.query_params.get("status", ""), request.query_params.get("q", "").strip(), page)
-        return HTMLResponse(PAGES.get_template("jobs.html").render(**view, viewer=VIEWER))
+        return HTMLResponse(PAGES.get_template("jobs.html").render(**view, viewer=VIEWER, missing=runner.missing_answers(), dry_run=runner.state()["dry_run"]))
+
+    def back(request: Request) -> RedirectResponse:
+        # Back to the page the button was on, with its filter: same_origin already held the Referer to this server.
+        referer = urlsplit(request.headers.get("referer", ""))
+        return RedirectResponse((referer.path or "/") + (f"?{referer.query}" if referer.query else ""), status_code=303)
+
+    async def apply(request: Request) -> RedirectResponse:
+        form = await request.form()
+        try:
+            runner.apply([str(value) for value in form.getlist("job")])
+        except Busy:
+            pass
+        return back(request)
+
+    async def autopilot(request: Request) -> RedirectResponse:
+        try:
+            runner.autopilot()
+        except Busy:
+            pass
+        return back(request)
+
+    async def stop(request: Request) -> RedirectResponse:
+        runner.stop()
+        return back(request)
+
+    async def find(request: Request) -> RedirectResponse:
+        try:
+            runner.find()
+        except Busy:
+            pass
+        return back(request)
+
+    async def progress(request: Request) -> JSONResponse:
+        return JSONResponse(runner.state())
+
+    @asynccontextmanager
+    async def lifespan(app: Starlette):
+        yield
+        runner.close()
 
     static = Path(__file__).with_name("static")
     return Starlette(
-        routes=[Route("/", jobs), Mount("/static", StaticFiles(directory=static), name="static")],
-        middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS)],
+        routes=[
+            Route("/", jobs),
+            Route("/apply", apply, methods=["POST"]),
+            Route("/autopilot", autopilot, methods=["POST"]),
+            Route("/stop", stop, methods=["POST"]),
+            Route("/find", find, methods=["POST"]),
+            Route("/progress", progress),
+            Mount("/static", StaticFiles(directory=static), name="static"),
+        ],
+        middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS), Middleware(same_origin)],
+        lifespan=lifespan,
     )
 
 
