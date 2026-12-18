@@ -371,3 +371,15 @@ def test_dealbreakers_on_the_settings_page(web) -> None:
     assert 'value="contract" checked' in page and 'value="part_time" checked' not in page
     client.post("/settings", data={"min_salary": "", "remote": "on", "level": "any", "max_age_days": "15", "years_allowance": "2", "max_browsers": "5", "max_per_site": "2"}, headers=LOCAL)
     assert runner.session.config.min_salary is None and runner.session.config.exclude_job_types == () and not runner.session.config.avoid_clearance
+
+
+def test_the_profile_on_the_settings_page(web) -> None:
+    client, runner, _ = web
+    client.get("/settings")  # The session is made on the app's own thread, where its store belongs.
+    runner.session.change_setting("goals", "A junior backend role.")
+    page = client.post("/settings", data={"wants": "Fintech backend work", "avoid": "QA-only roles"}, headers=LOCAL).text
+    assert "scored with your profile" in page
+    config = runner.session.config
+    assert (config.goals, config.wants, config.avoid) == ("A junior backend role.", "Fintech backend work", "QA-only roles")
+    assert "x" * 601 not in client.post("/settings", data={"wants": "x" * 601}, headers=LOCAL).text.split("<textarea")[0]
+    assert runner.session.config.wants == "Fintech backend work"

@@ -78,10 +78,16 @@ class NotAnswering(Exception):
     """A round's request got no answer, so its postings were left to be read again."""
 
 
-def question(goals: str, places: str) -> str:
-    """The one question, asked of every posting: in or out."""
+def question(goals: str, places: str, wants: str = "", avoid: str = "") -> str:
+    """The one question, asked of every posting: in or out. `wants` and `avoid` are the person's own words on what they want
+    next and would rather not do: a job that is what they want leans to yes, one that is mostly what they avoid leans to no."""
+    said = f"The candidate is looking for this: {goals}"
+    if wants:
+        said += f" In their own words, they want: {wants.rstrip('.')}."
+    if avoid:
+        said += f" They would rather avoid: {avoid.rstrip('.')}; a job that is mostly that is not in line."
     return (
-        f"The candidate is looking for this: {goals} This job is in line with it: the same kind of work at their level, "
+        f"{said} This job is in line with it: the same kind of work at their level, "
         f"their CV shows what the posting requires, and it is based in or near {places}, or remote and open to people living there."
     )
 

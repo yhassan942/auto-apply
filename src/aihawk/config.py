@@ -163,6 +163,10 @@ class Filters:
 class Config:
     workspace: Path
     goals: str = ""
+    # The person's own words on what they want next (titles, industries, kinds of work) and would rather not do: both go into
+    # the question every job is scored against (scoring.question).
+    wants: str = ""
+    avoid: str = ""
     database: str = DEFAULT_DATABASE
     max_age_days: int = DEFAULT_MAX_AGE_DAYS
     model: str = DEFAULT_MODEL
@@ -582,6 +586,17 @@ def remote_countries(filters: Filters) -> tuple[str, ...]:
     return ()
 
 
+# How long a profile answer may be: a few sentences, not a document.
+PROFILE_CHARS = 600
+
+
+def _profile_text(value: object, name: str) -> str:
+    text = "" if value is None else str(value).strip()
+    if len(text) > PROFILE_CHARS:
+        raise ConfigError(f"{name} is longer than {PROFILE_CHARS} characters: say it in a few sentences")
+    return text
+
+
 def _salary(value: object) -> int | None:
     if value is None or value == "" or value == 0:
         return None
@@ -647,6 +662,8 @@ def load_config(workspace: Path) -> Config:
     return Config(
         workspace=workspace,
         goals=str(raw.get("goals") or ""),
+        wants=_profile_text(raw.get("wants"), "wants"),
+        avoid=_profile_text(raw.get("avoid"), "avoid"),
         database=DEFAULT_DATABASE if str(raw.get("database") or OLD_DATABASE) == OLD_DATABASE else str(raw["database"]),
         max_age_days=_days(raw.get("max_age_days", DEFAULT_MAX_AGE_DAYS), "max_age_days"),
         model=_model(raw.get("model"), DEFAULT_MODEL, "model"),

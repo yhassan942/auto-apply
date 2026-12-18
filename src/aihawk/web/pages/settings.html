@@ -2,7 +2,7 @@
 {% block title %}Settings · AIHawk{% endblock %}
 {% block main %}
 <h1>Settings</h1>
-{% if saved %}<p class="said good">Saved: {{ saved|join(", ") }}.{% if "Where" in saved or "Leave out" in saved or "Remote jobs" in saved or "Posted within (days)" in saved %} The search changed: press <a href="/">Find more jobs</a> to search again.{% endif %}</p>{% endif %}
+{% if saved %}<p class="said good">Saved: {{ saved|join(", ") }}.{% if "What you want next" in saved or "What you'd rather avoid" in saved or "What your resume points to" in saved %} Jobs found from now on are scored with your profile; those scored before keep their scores.{% endif %}{% if "Where" in saved or "Leave out" in saved or "Remote jobs" in saved or "Posted within (days)" in saved %} The search changed: press <a href="/">Find more jobs</a> to search again.{% endif %}</p>{% endif %}
 {% for problem in problems %}<p class="said bad">{{ problem }}</p>{% endfor %}
 {% if busy %}<p class="notice">Something is running now: settings can be changed once it has ended.</p>{% endif %}
 
@@ -16,6 +16,9 @@
       <div>
         {% if field.kind == "switch" %}
         <label class="switch"><input type="checkbox" id="f-{{ field.name }}" name="{{ field.name }}" value="on" {% if now[field.name] == "on" %}checked{% endif %}> <span>{{ field.hint }}</span></label>
+        {% elif field.kind == "textarea" %}
+        <textarea id="f-{{ field.name }}" name="{{ field.name }}" rows="3" maxlength="600">{{ now[field.name] }}</textarea>
+        <p class="hint">{{ field.hint }}</p>
         {% elif field.kind == "multi" %}
         <div class="multi">
           {% for value, words in field.choices %}<label><input type="checkbox" name="{{ field.name }}" value="{{ value }}" {% if value in now[field.name].split(",") %}checked{% endif %}> {{ words }}</label>{% endfor %}

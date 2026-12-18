@@ -238,3 +238,13 @@ def test_a_fit_is_kept_per_job_and_replaced_by_a_newer_one(tmp_path: Path) -> No
     store.set_fit("a", MODEL, Fit(0.9, ("Python", "Go"), (), ("on-site in Oslo",)))
     assert store.fit("a") == Fit(0.9, ("Python", "Go"), (), ("on-site in Oslo",))
     store.close()
+
+
+def test_the_question_carries_the_person_s_own_wants_and_avoids() -> None:
+    from aihawk.scoring import question
+
+    plain = question("A junior backend role.", "Princeton, NJ")
+    assert "In their own words" not in plain and "rather avoid" not in plain
+    asked = question("A junior backend role.", "Princeton, NJ", "fintech backend work.", "QA-only roles")
+    assert "they want: fintech backend work." in asked and "They would rather avoid: QA-only roles; a job that is mostly that is not in line." in asked
+    assert asked.endswith("open to people living there.")

@@ -295,7 +295,7 @@ def make_app(home: Path, runner: Runner | None = None) -> Starlette:
 
 
 # The settings asked during setup; the rest keep their defaults, and are on the Settings page.
-SETUP_SEARCH = ("places", "remote", "level", "experience_years")
+SETUP_SEARCH = ("wants", "avoid", "places", "remote", "level", "experience_years")
 # Where the browser AIHawk drives can be watched.
 VIEWER = "http://localhost:6080"
 

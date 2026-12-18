@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from aihawk.config import MAX_BROWSERS, ConfigError
+from aihawk.config import MAX_BROWSERS, PROFILE_CHARS, ConfigError
 from aihawk.dealbreakers import JOB_TYPES, TYPE_WORDS
 from aihawk.level import LEVELS
 from aihawk.questions import QUESTIONS
@@ -38,6 +38,11 @@ class Field:
 
 
 SECTIONS: tuple[tuple[str, tuple[Field, ...]], ...] = (
+    ("Your profile", (
+        Field("goals", "What your resume points to", "Read from your resume; correct it if it is off. Every job is scored against this and the two below.", "textarea"),
+        Field("wants", "What you want next", "In your own words: titles, industries, kinds of work. Like: backend roles at health-tech or fintech companies.", "textarea"),
+        Field("avoid", "What you'd rather avoid", "Like: QA-only roles, sales engineering, crypto. A job that is mostly this scores low.", "textarea"),
+    )),
     ("What to search", (
         Field("places", "Where", "Cities, states (NJ or New Jersey) or countries, separated by commas."),
         Field("exclude", "Leave out", "Words in job titles to skip, separated by commas."),
@@ -73,6 +78,7 @@ def current(config: Any) -> dict[str, str]:
     """Each setting as the page shows it now."""
     filters = config.filters
     return {
+        "goals": config.goals, "wants": config.wants, "avoid": config.avoid,
         "places": ", ".join(filters.locations), "exclude": ", ".join(filters.exclude), "remote": filters.remote,
         "max_age_days": str(config.max_age_days), "verified_only": _on(config.verified_only),
         "level": config.level, "experience_years": "" if config.experience_years is None else str(config.experience_years),
@@ -93,6 +99,8 @@ def problem(field: Field, value: str) -> str:
     """What is wrong with what was typed for `field`, or nothing."""
     if field.kind == "number" and value and (not value.isdigit() or not field.low <= int(value) <= field.high):
         return f"{field.label}: type a whole number from {field.low} to {field.high}."
+    if field.kind == "textarea" and len(value) > PROFILE_CHARS:
+        return f"{field.label}: keep it under {PROFILE_CHARS} characters."
     if field.kind == "multi" and any(part not in {name for name, _ in field.choices} for part in filter(None, value.split(","))):
         return f"{field.label}: choose among the choices."
     if field.kind == "choice" and value not in {name for name, _ in field.choices}:
@@ -113,6 +121,9 @@ def save_settings(session: Any, form: dict[str, str], only: tuple[str, ...] = ()
     saved, problems, searched = [], [], False
     for name, field in FIELDS.items():
         if only and name not in only:
+            continue
+        # A text, number or choice the form does not hold is left as it is: only a box left unticked means off.
+        if field.kind not in ("switch", "multi") and name not in form:
             continue
         value = (form.get(name) or "").strip() if field.kind != "switch" else ("on" if form.get(name) else "off")
         if name == "min_salary" and value == "0":

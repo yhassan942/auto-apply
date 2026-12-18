@@ -130,3 +130,4 @@ h2 { font-size: 15px; margin: 0 0 10px; }
 .tip { position: fixed; z-index: 5; pointer-events: none; background: var(--ink); color: var(--bg); font-size: 12px; padding: 5px 8px; border-radius: 6px; white-space: nowrap; }
 .multi { display: flex; flex-wrap: wrap; gap: 6px 18px; padding-top: 7px; }
 .field input[type=number].wide { max-width: 180px; }
+.field textarea { font: inherit; width: 100%; max-width: 620px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); resize: vertical; }

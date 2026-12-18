@@ -118,16 +118,21 @@ class Session:
         if self.config.cv.is_file():
             self.store.stamp_scores(self.score_basis())
 
+    def asked(self) -> str:
+        """The question every job is scored against: the goals the resume gave, the person's own wants and avoids, and where."""
+        config = self.config
+        return question(config.goals, _places(config), config.wants, config.avoid)
+
     def score_basis(self) -> str:
         """What the scores are asked from now: the CV and the question (scoring.basis)."""
-        return basis(self.config.cv.read_text(encoding="utf-8-sig"), question(self.config.goals, _places(self.config)))
+        return basis(self.config.cv.read_text(encoding="utf-8-sig"), self.asked())
 
     def rescoring(self) -> tuple[int, float | None]:
         """How many jobs waiting to be read were scored from an earlier CV or question, and about what scoring them again
         costs, in dollars (None when the model has no known price)."""
         lengths = self.store.rescored(self.score_basis())
         cv = self.config.cv.read_text(encoding="utf-8-sig")
-        return len(lengths), estimated_cost(self.config.decision_model, cv, question(self.config.goals, _places(self.config)), lengths)
+        return len(lengths), estimated_cost(self.config.decision_model, cv, self.asked(), lengths)
 
     def close(self) -> None:
         if SPEND.sink == self.store.add_usage:
@@ -313,7 +318,7 @@ class Session:
         if not jobs:
             return 0
         cv = self.config.cv.read_text(encoding="utf-8-sig")
-        asked = question(self.config.goals, _places(self.config))
+        asked = self.asked()
         reasons: list[str] = []
         try:
             with staged("scoring"):
@@ -488,7 +493,7 @@ class Session:
                 self.store.set_description(item.job.id, description)
         job = replace(item.job, description=description)
         cv = self.config.cv.read_text(encoding="utf-8-sig")
-        asked = question(self.config.goals, _places(self.config))
+        asked = self.asked()
         base = await base_resume(self.client, self.config.model, cv, self.config.data_dir / "cvs" / "base-resume.json")
         fit = self.store.fit(item.job.id)
         if fit is None:

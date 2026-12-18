@@ -60,6 +60,8 @@
         <select id="f-{{ field.name }}" name="{{ field.name }}">
           {% for value, label in field.choices %}<option value="{{ value }}" {% if now[field.name] == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
+        {% elif field.kind == "textarea" %}
+        <textarea id="f-{{ field.name }}" name="{{ field.name }}" rows="3" maxlength="600">{{ now[field.name] }}</textarea>
         {% elif field.kind == "number" %}
         <input type="number" id="f-{{ field.name }}" name="{{ field.name }}" value="{{ now[field.name] }}" min="{{ field.low }}" max="{{ field.high }}" step="1">
         {% else %}
