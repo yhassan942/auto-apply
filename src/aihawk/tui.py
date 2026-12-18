@@ -50,7 +50,10 @@ from aihawk.store import OWN_ANSWERS, SENT_MARKS, SENT_WORDS, SUBMITTED, Stored
 from aihawk.telemetry import vendor_of
 from aihawk.usage import report as usage_report
 
-SEARCH_SETTINGS = {"places", "exclude", "max_age_days"}
+SEARCH_SETTINGS = {"places", "exclude", "max_age_days", "remote"}
+# What each remote choice means, and the one Enter moves to.
+REMOTE_WORDS = {"on": "on: remote jobs too", "only": "only remote jobs", "off": "off: no remote jobs"}
+NEXT_REMOTE = {"on": "only", "only": "off", "off": "on"}
 
 
 def whole_days(answer: str) -> str | None:
@@ -67,7 +70,7 @@ def window_count(answer: str) -> str | None:
 
 # What each setting asks, and what makes an answer wrong.
 SETTING_QUESTIONS = {
-    "places": ("Where (cities or countries, separated by commas)", None),
+    "places": ("Where (cities, states such as NJ or New Jersey, or countries, separated by commas)", None),
     "exclude": ("Leave out (words in job titles, separated by commas)", None),
     "max_age_days": ("Posted within (days)", whole_days),
     "max_browsers": (f"Browser windows at once (1 to {MAX_BROWSERS})", window_count),
@@ -1071,6 +1074,7 @@ class AIHawk(App[None]):
         return [
             ("places", "Where", ", ".join(config.filters.locations)),
             ("exclude", "Leave out", ", ".join(config.filters.exclude)),
+            ("remote", "Remote jobs", REMOTE_WORDS[config.filters.remote] + " (Enter changes)"),
             ("max_age_days", "Posted within (days)", str(config.max_age_days)),
             ("max_browsers", "Windows at once", f"{config.max_browsers} (fewer when memory is low)"),
             ("max_per_site", "Windows on one site", f"{config.max_per_site} (Ashby, Workday, Greenhouse...)"),
@@ -1114,6 +1118,11 @@ class AIHawk(App[None]):
                 await self.change_key()
             elif choice == "auto_approve":
                 await self.toggle_auto_approve()
+            elif choice == "remote":
+                remote = NEXT_REMOTE[self.session.config.filters.remote]
+                self.session.change_setting("remote", remote)
+                self.say(f"Remote jobs: {REMOTE_WORDS[remote]}.")
+                search_again = True
             elif choice == "headless":
                 headless = not self.session.config.headless
                 self.session.change_setting("headless", "on" if headless else "off")

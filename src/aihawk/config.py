@@ -139,6 +139,9 @@ class Filters:
     cities: tuple[str, ...] = ()
     countries: tuple[str, ...] = ()
     plan: Plan = field(default_factory=Plan)
+    # Remote postings: "on" also takes them (in the countries searched, when there are any), "only" takes nothing else,
+    # "off" leaves every posting that says remote out.
+    remote: str = "on"
 
     def titles(self) -> str:
         """What a person reads as the job titles searched: the first wording of each of the plan's first nodes, not their ids."""
@@ -489,13 +492,69 @@ def _target(entry: object) -> tuple[str, float]:
     return _text(entry.get("target"), "a target"), float(multiplier)
 
 
+def _empty_arc(entry: object) -> bool:
+    """An arc a model wrote with neither condition, to say it had none: nothing to keep, and no reason to refuse the plan."""
+    return isinstance(entry, dict) and not str(entry.get("when") or "") and not str(entry.get("unless") or "")
+
+
+REMOTE_CHOICES = ("on", "only", "off")
+
+
+def _remote(value: object) -> str:
+    if value is None:
+        return "on"
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    word = str(value).strip().lower()
+    if word not in REMOTE_CHOICES:
+        raise ConfigError(f"remote must be on, only or off, not {value!r}")
+    return word
+
+
+# US states, both ways, so that a place typed as "NJ" also finds "New Jersey" and the other way round.
+US_STATES = {
+    "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California", "CO": "Colorado",
+    "CT": "Connecticut", "DE": "Delaware", "FL": "Florida", "GA": "Georgia", "HI": "Hawaii", "ID": "Idaho",
+    "IL": "Illinois", "IN": "Indiana", "IA": "Iowa", "KS": "Kansas", "KY": "Kentucky", "LA": "Louisiana", "ME": "Maine",
+    "MD": "Maryland", "MA": "Massachusetts", "MI": "Michigan", "MN": "Minnesota", "MS": "Mississippi", "MO": "Missouri",
+    "MT": "Montana", "NE": "Nebraska", "NV": "Nevada", "NH": "New Hampshire", "NJ": "New Jersey", "NM": "New Mexico",
+    "NY": "New York", "NC": "North Carolina", "ND": "North Dakota", "OH": "Ohio", "OK": "Oklahoma", "OR": "Oregon",
+    "PA": "Pennsylvania", "RI": "Rhode Island", "SC": "South Carolina", "SD": "South Dakota", "TN": "Tennessee",
+    "TX": "Texas", "UT": "Utah", "VT": "Vermont", "VA": "Virginia", "WA": "Washington", "WV": "West Virginia",
+    "WI": "Wisconsin", "WY": "Wyoming", "DC": "District of Columbia",
+}
+_STATE_CODES = {name.lower(): code for code, name in US_STATES.items()}
+
+
+def with_states(places: list[str]) -> list[str]:
+    """The places as typed, each US state followed by its other spelling: "NJ" brings "New Jersey", "texas" brings "TX"."""
+    out: list[str] = []
+    for place in places:
+        out.append(place)
+        if len(place.strip()) == 2 and (name := US_STATES.get(place.strip().upper())):
+            out.append(name)
+        elif code := _STATE_CODES.get(place.strip().lower()):
+            out.append(code)
+    return list(dict.fromkeys(out))
+
+
+def remote_countries(filters: Filters) -> tuple[str, ...]:
+    """The countries a remote posting may be open in: the search's own, else the US when its places are in the US."""
+    if filters.countries:
+        return filters.countries
+    us = ("US", "USA", "UNITED STATES")
+    if any(place.strip().upper() in US_STATES or place.strip().lower() in _STATE_CODES or place.strip().upper() in us for place in filters.locations):
+        return ("US",)
+    return ()
+
+
 def _plan(value: object) -> Plan:
     if value is None:
         return Plan()
     if not isinstance(value, dict):
         raise ConfigError("filters.plan must be a mapping with nodes and arcs")
     nodes = tuple(_node(entry) for entry in _items(value.get("nodes"), "filters.plan.nodes"))
-    arcs = tuple(_arc(entry) for entry in _items(value.get("arcs"), "filters.plan.arcs"))
+    arcs = tuple(_arc(entry) for entry in _items(value.get("arcs"), "filters.plan.arcs") if not _empty_arc(entry))
     ids = {node.id for node in nodes}
     for arc in arcs:
         for target, _ in arc.then:
@@ -548,5 +607,6 @@ def load_config(workspace: Path) -> Config:
             _words(filters.get("cities"), "filters.cities"),
             _words(filters.get("countries"), "filters.countries"),
             _plan(filters.get("plan")),
+            _remote(filters.get("remote")),
         ),
     )

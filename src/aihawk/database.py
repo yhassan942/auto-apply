@@ -16,7 +16,7 @@ from typing import Any, NamedTuple
 
 import duckdb
 
-from aihawk.config import Arc, Filters, Form, Node, Plan
+from aihawk.config import Arc, Filters, Form, Node, Plan, remote_countries
 from aihawk.library import Library
 
 # How many postings a search brings into the list at a time. Past these, a title fits the search too little to be worth a look.
@@ -141,11 +141,27 @@ def _place_and_age(filters: Filters, max_age_days: int) -> tuple[list[str], list
         # write the name there, as in "SPAIN".
         places.append(f"upper(coalesce(country, '')) IN ({marks})")
         parameters += names
+    unnamed = ", ".join(repr(word) for word in NO_PLACE)
+    says_remote = f"(regexp_matches(coalesce(location, ''), '(?i)\\bremote\\b') OR lower(trim(coalesce(location, ''))) IN ({unnamed}))"
+    # A remote posting that names no place could be open to anyone, and its description will say. One in a country of the
+    # search counts too ("Remote", country US, for a search in the US); one naming another country ("Remote, Czechia") never.
+    remote_here = f"(coalesce(country, '') = '' AND lower(trim(coalesce(location, ''))) IN ({unnamed}))"
+    remote_names = list(remote_countries(filters))
+    if remote_names:
+        remote_marks = ", ".join("?" for _ in remote_names)
+        remote_here = f"({remote_here} OR ({says_remote} AND upper(coalesce(country, '')) IN ({remote_marks})))"
+    if places and filters.remote != "off":
+        places.append(remote_here)
+        parameters += remote_names
     if places:
-        # A remote posting that names no place could be open to anyone, and its description will say.
-        unnamed = ", ".join(repr(word) for word in NO_PLACE)
-        places.append(f"(coalesce(country, '') = '' AND lower(trim(coalesce(location, ''))) IN ({unnamed}))")
         clauses.append("(" + " OR ".join(places) + ")")
+    elif filters.remote == "only":
+        clauses.append(remote_here)
+        parameters += remote_names
+    if filters.remote == "only":
+        clauses.append(says_remote)
+    elif filters.remote == "off":
+        clauses.append(f"NOT {says_remote}")
     # A posting with no date is kept: many sources have none.
     clauses.append(f"(posted_at IS NULL OR posted_at >= now()::TIMESTAMP - INTERVAL {int(max_age_days)} DAY)")
     return clauses, parameters

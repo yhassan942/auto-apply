@@ -16,7 +16,7 @@ from openai import BadRequestError, InternalServerError, NotFoundError
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
-from aihawk.config import CONFIG_FILE, Config, ConfigError, load_config
+from aihawk.config import CONFIG_FILE, Config, ConfigError, _empty_arc, load_config, with_states
 from aihawk.llm import Gateway, structured
 from aihawk.store import ACCOUNT_PASSWORD, Store
 
@@ -202,6 +202,8 @@ async def install_resume(client: Gateway, config: Config, path: Path, store: Sto
 
     settings_path = config.workspace / CONFIG_FILE
     settings = (yaml.safe_load(settings_path.read_text(encoding="utf-8-sig")) or {}) if settings_path.is_file() else {}
+    # A rule the model wrote with no condition says it had none: dropped, so the file stays one that loads.
+    profile["plan"]["arcs"] = [arc for arc in profile["plan"].get("arcs") or [] if not _empty_arc(arc)]
     # The new resume replaces the plan; what the person set in the filters, such as what to exclude, is kept.
     filters = {
         **(settings.get("filters") or {}),
@@ -227,9 +229,12 @@ def save_setting(config: Config, name: str, value: str) -> None:
     words = list(dict.fromkeys(word.strip() for word in value.split(",") if word.strip()))
     if name == "places":
         # Places the person names replace the ones read from the CV, whose country codes would rule the new ones out.
+        words = with_states(words)
         filters.update({"locations": words, "cities": words, "countries": []})
     elif name == "exclude":
         filters["exclude"] = words
+    elif name == "remote":
+        filters["remote"] = value.strip().lower()
     elif name in ("auto_approve", "headless", "strict_answers"):
         settings[name] = value.strip().lower() in ("on", "true", "yes")
     elif value.strip():

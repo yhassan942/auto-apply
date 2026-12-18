@@ -168,7 +168,6 @@ def test_a_plan_is_read_from_the_settings_with_unused_conditions_left_empty(tmp_
         "filters:\n  plan:\n    nodes: [{id: role, weight: -1, forms: []}]\n",
         "filters:\n  plan:\n    nodes: [{id: role, forms: [{weight: 1}]}]\n",
         "filters:\n  plan:\n    nodes: [{id: role, forms: []}]\n    arcs: [{when: a, unless: b, then: []}]\n",
-        "filters:\n  plan:\n    nodes: [{id: role, forms: []}]\n    arcs: [{then: []}]\n",
         "filters:\n  plan:\n    nodes: [{id: role, forms: []}]\n    arcs: [{when: a, then: [{target: role}]}]\n",
         "filters:\n  plan:\n    nodes: [{id: role, forms: []}]\n    arcs: [{when: a, then: [{target: nurse, multiplier: 0.5}]}]\n",
     ],

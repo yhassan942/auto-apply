@@ -2224,7 +2224,7 @@ def test_the_settings_say_the_resumes_name_the_key_as_saved_and_never_an_environ
             table.move_cursor(row=0)
             await pilot.press("enter")
             await wait_for_screen(pilot, TextPrompt)
-            assert app.screen.question == "Where (cities or countries, separated by commas)"
+            assert app.screen.question == "Where (cities, states such as NJ or New Jersey, or countries, separated by commas)"
             assert str(app.screen.query_one(".hint", Static).content) == "Enter saves · Esc goes back"
             await pilot.press("escape")
             await wait_for_screen(pilot, Settings)
