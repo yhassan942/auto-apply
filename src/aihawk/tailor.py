@@ -78,7 +78,8 @@ Write it the way the candidate would, so a recruiter reading for ten seconds see
 - Every bullet says what was done, the result (a number from the resume or facts whenever there is one, else a concrete
   outcome or scope, never an invented or vague one) and how (the tools). A strong verb first, one or two lines.
 - At most two keywords added to one bullet, each doing a job in its sentence; no trailing lists of tools. Skills not worked
-  into a bullet go in the skills lines, the posting's most important first, not in the posting's order or groups.
+  into a bullet go in the skills lines, the posting's most important first, not in the posting's order or groups. Keep each
+  skills line whole and on its own, under its own label; a line with no label (languages spoken, say) stays a line of its own.
 - The summary: two or three lines, 40 to 60 words, who the candidate is and the posting's five most important skills inside
   real claims from the resume. No company name, no objective, no adjectives about work ethic, no echo of the posting.
 - Plain words. Never: spearheaded, leveraged, utilized, robust, seamless, cutting-edge, dynamic, passionate, results-driven,
@@ -200,6 +201,20 @@ def _key(entry: dict[str, Any], names: tuple[str, ...]) -> tuple[str, ...]:
 
 JOB_KEY = ("title", "company", "location", "dates")
 SCHOOL_KEY = ("degree", "school", "dates")
+
+
+def skill_lines_apart(base: dict[str, Any], draft: dict[str, Any]) -> dict[str, Any]:
+    """The draft with each of the CV's unlabeled skills lines ("Fluent English & Arabic") back on a line of its own, where the
+    draft had tacked it onto the end of another line ("AI Tooling: Cursor, Fluent English & Arabic")."""
+    loose = [line.strip() for line in base.get("skills", []) if ":" not in line and line.strip()]
+    lines = list(draft.get("skills", []))
+    for alone in loose:
+        for at, line in enumerate(lines):
+            if line.strip() != alone and line.rstrip().endswith(alone):
+                lines[at] = line.rstrip()[: -len(alone)].rstrip(" ,;·|")
+                lines.append(alone)
+                break
+    return {**draft, "skills": lines}
 
 
 def in_cv_order(base: dict[str, Any], draft: dict[str, Any]) -> dict[str, Any]:
@@ -401,7 +416,7 @@ async def tailor(
     for drafts in range(1, passes + 1):
         # Written for the person: never an em dash, whatever the model wrote.
         draft = plain_everywhere(await structured(client, model, REWRITE_SYSTEM, rewrite_prompt(base, job, standing, told, facts), "tailored_resume", RESUME_SCHEMA))
-        draft = in_cv_order(plain_everywhere(base), draft)
+        draft = skill_lines_apart(plain_everywhere(base), in_cv_order(plain_everywhere(base), draft))
         # Held to the base as the draft is written (plain_everywhere turns "Sep 2025 – Present" into "Sep 2025, Present"), or
         # every job, date and project would read as changed.
         # The role's own title is the candidate's to name (a headline of "Java Developer"), so it is not copying.

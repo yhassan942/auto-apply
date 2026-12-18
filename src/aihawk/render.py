@@ -218,17 +218,23 @@ def tidy(resume: dict[str, Any]) -> dict[str, Any]:
 
 def skill_groups(skills: list[str]) -> list[dict[str, Any]]:
     """The skills in lines: 'Languages: Python' starts a line called Languages, and the skills after it join it until the next
-    label. Skills with no label at all make one line with no label."""
+    label. Skills with no label at all make one line with no label, and so does an unlabeled whole line among labeled ones
+    ("Fluent English & Arabic & Intermediate Spanish": a phrase or a list, not one skill), which would else join the line
+    before it."""
     groups: list[dict[str, Any]] = []
     for skill in skills:
         labelled = _LABELLED.match(skill)
         if labelled:
             groups.append({"label": labelled.group(1).strip(), "items": [labelled.group(2).strip()]})
-        elif groups:
+        elif groups and groups[-1]["label"] and not _whole_line(skill) or groups and not groups[-1]["label"] and not _whole_line(skill) and not _whole_line(groups[-1]["items"][-1]):
             groups[-1]["items"].append(skill)
         else:
             groups.append({"label": "", "items": [skill]})
     return groups
+
+
+def _whole_line(skill: str) -> bool:
+    return ", " in skill or len(skill.split()) >= 4
 
 
 def contact_items(contact: dict[str, Any]) -> list[dict[str, str]]:

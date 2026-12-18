@@ -388,3 +388,21 @@ def test_a_draft_s_jobs_are_put_back_in_the_cv_s_order_each_once() -> None:
     assert in_cv_order(base, draft)["experience"] == jobs
     hyphen = {**base, "experience": [{**jobs[0], "bullets": ["Built Git-based hooks."]}, jobs[1]]}
     assert new_claims(base, hyphen, "Jane Roe\nAcme | Engineer | 2025\n- Built Git hooks.\nBeta | Intern | 2024\n- Built.") == []
+
+
+def test_an_unlabeled_skills_line_is_put_back_on_its_own() -> None:
+    from aihawk.tailor import skill_lines_apart
+
+    base = {"skills": ["Languages: Python", "Fluent English & Arabic"]}
+    draft = {"skills": ["Languages: Python", "AI Tooling: Cursor, Fluent English & Arabic"]}
+    assert skill_lines_apart(base, draft)["skills"] == ["Languages: Python", "AI Tooling: Cursor", "Fluent English & Arabic"]
+    kept = {"skills": ["Languages: Python", "Fluent English & Arabic"]}
+    assert skill_lines_apart(base, kept) == kept
+
+
+def test_an_unlabeled_whole_line_stands_on_its_own_on_the_page() -> None:
+    from aihawk.render import skill_groups
+
+    groups = skill_groups(["Languages: Python", "Java", "Fluent English & Arabic & Intermediate Spanish"])
+    assert groups == [{"label": "Languages", "items": ["Python", "Java"]}, {"label": "", "items": ["Fluent English & Arabic & Intermediate Spanish"]}]
+    assert skill_groups(["Python", "Java"]) == [{"label": "", "items": ["Python", "Java"]}]
