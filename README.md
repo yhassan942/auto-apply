@@ -43,10 +43,11 @@ finish. Forms that need you (a captcha, a question your answers do not settle) a
 **Questions:** AIHawk never guesses an answer (`strict_answers`, on by default). A form that asks something your resume
 and answers do not say stops unsent; press `Q` (Shift+Q) to answer its questions once, and the job is sent again.
 
-**Web app (being built):** `docker/start.sh --web` (Windows: `docker\start.ps1 --web`), then open http://localhost:8080.
+**Web app:** `docker/start.sh --web` (Windows: `docker\start.ps1 --web`), then open http://localhost:8080.
 It lists your jobs with their fit and status; tick jobs and apply, start or stop Autopilot, find more jobs, and watch
 each window's progress live. Settings and Questions (the common form questions, visa sponsorship, the questions
-forms stopped on, and your other answers) are pages of their own. Forms sent from the page go without a review stop, as with Autopilot. It is served from your
+forms stopped on, and your other answers) are pages of their own. The first time, a setup page asks for your AI service and key, your resume, and where to
+look; nothing else needs the terminal. Forms sent from the page go without a review stop, as with Autopilot. It is served from your
 computer only, and only its own page can start anything.
 
 Watch the browser at http://localhost:6080. [docs/FOLDERS.md](docs/FOLDERS.md) maps what lives where, including your own

@@ -98,6 +98,31 @@ class FakeSession:
     async def read(self, log):
         return 4
 
+    # Set up already, unless a test says otherwise.
+    key_missing = ""
+    resume_missing = False
+    good_key = "sk-good"
+
+    def needs_key(self) -> str:
+        return self.key_missing
+
+    def needs_resume(self) -> bool:
+        return self.resume_missing
+
+    def resume_name(self) -> str:
+        return "jane.pdf"
+
+    async def key_accepted(self, key: str, provider: str | None = None) -> bool:
+        return key == self.good_key
+
+    def save_key(self, key: str, provider: str | None = None) -> None:
+        self.saved_key = (key, provider)
+        self.key_missing = ""
+
+    async def load_resume(self, path: Path) -> None:
+        self.resume_read = (path.suffix, path.read_bytes())
+        self.resume_missing = False
+
     def change_setting(self, name: str, value: str) -> None:
         from aihawk.profile import save_setting
 
@@ -220,3 +245,67 @@ def test_another_site_cannot_change_settings_or_answers(web) -> None:
     assert client.post("/settings", data={"max_browsers": "1"}, headers=evil).status_code == 403
     assert client.post("/questions", data={"sponsorship": "yes"}, headers=evil).status_code == 403
     assert 'name="max_browsers" value="5"' in client.get("/settings").text
+
+
+# Setup.
+
+
+class Newcomer(FakeSession):
+    key_missing = "deepseek"
+    resume_missing = True
+
+
+@pytest.fixture
+def newcomer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The web app for someone with no key and no resume yet."""
+    monkeypatch.setattr(runner_module, "browser_blockers", lambda profile=None: [])
+    runner = Runner(tmp_path, Newcomer)
+    with TestClient(make_app(tmp_path, runner), base_url="http://localhost") as client:
+        client.get("/welcome")  # The session is made on the app's own thread, where its store belongs.
+        yield client, runner
+
+
+def test_a_newcomer_is_sent_to_setup(newcomer) -> None:
+    client, _ = newcomer
+    answer = client.get("/", follow_redirects=False)
+    assert answer.status_code == 303 and answer.headers["location"] == "/welcome"
+    page = client.get("/welcome").text
+    assert "1. Your AI service" in page and "DeepSeek" in page and 'type="password"' in page
+
+
+def test_a_refused_key_is_not_kept_and_a_good_one_is(newcomer) -> None:
+    client, runner = newcomer
+    page = client.post("/welcome/key", data={"provider": "deepseek", "key": "sk-bad"}, headers=LOCAL).text
+    assert "DeepSeek refused that key" in page and "sk-bad" not in page
+    assert not hasattr(runner.session, "saved_key")
+    answer = client.post("/welcome/key", data={"provider": "deepseek", "key": "sk-good"}, headers=LOCAL, follow_redirects=False)
+    assert answer.headers["location"] == "/welcome?step=resume"
+    assert runner.session.saved_key == ("sk-good", "deepseek") and runner.session.config.model == "deepseek/deepseek-chat"
+
+
+def test_the_resume_is_read_and_a_wrong_file_is_refused(newcomer) -> None:
+    client, runner = newcomer
+    runner.session.key_missing = ""
+    page = client.post("/welcome/resume", files={"resume": ("cv.exe", b"MZ", "application/octet-stream")}, headers=LOCAL).text
+    assert "AIHawk reads .pdf" in page and not hasattr(runner.session, "resume_read")
+    answer = client.post("/welcome/resume", files={"resume": ("cv.pdf", b"%PDF-1.4 jane", "application/pdf")}, headers=LOCAL, follow_redirects=False)
+    assert answer.headers["location"] == "/welcome?step=search"
+    assert runner.session.resume_read == (".pdf", b"%PDF-1.4 jane")
+    assert client.get("/", follow_redirects=False).status_code == 200
+
+
+def test_the_search_step_saves_only_its_own_settings(newcomer) -> None:
+    client, runner = newcomer
+    runner.session.key_missing, runner.session.resume_missing = "", False
+    runner.session.change_setting("headless", "on")
+    answer = client.post("/welcome/search", data={"places": "Austin, TX", "remote": "only", "level": "entry", "experience_years": "1"}, headers=LOCAL, follow_redirects=False)
+    assert answer.headers["location"] == "/welcome?step=questions"
+    config = runner.session.config
+    assert config.filters.remote == "only" and config.level == "entry" and config.experience_years == 1 and config.headless
+    assert "Answer the questions" in client.get("/welcome?step=questions").text
+
+
+def test_another_site_cannot_set_a_key(newcomer) -> None:
+    client, runner = newcomer
+    assert client.post("/welcome/key", data={"provider": "deepseek", "key": "sk-good"}, headers={"origin": "https://evil.example"}).status_code == 403
+    assert not hasattr(runner.session, "saved_key")

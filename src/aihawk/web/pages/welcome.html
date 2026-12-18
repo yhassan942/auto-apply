@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}Set up · AIHawk{% endblock %}
+{% block main %}
+<h1>Set up AIHawk</h1>
+<p class="muted">Four short steps. Everything you give stays on this computer: AIHawk sends your resume and the job pages only to the AI service you choose, with your own key.</p>
+
+<ol class="steps">
+  {% set words = {"key": "AI service", "resume": "Resume", "search": "What to look for", "questions": "Form questions"} %}
+  {% for name in steps %}
+  <li class="{{ 'now' if name == step else '' }}"><a href="/welcome?step={{ name }}">{{ words[name] }}</a></li>
+  {% endfor %}
+</ol>
+
+{% if problem %}<p class="said bad">{{ problem }}</p>{% endif %}
+
+{% if step == "key" %}
+<form method="post" action="/welcome/key" class="settings">
+  <fieldset>
+    <legend>1. Your AI service</legend>
+    <p class="hint">AIHawk uses an AI to read jobs and fill forms, paid with your own key: you pay the service directly for what you use.</p>
+    {% for provider in providers %}
+    <label class="choice">
+      <input type="radio" name="provider" value="{{ provider.name }}" {% if provider.chosen %}checked{% endif %} required>
+      <span><strong>{{ provider.words }}</strong> · {{ provider.note }}{% if provider.page %} <a href="{{ provider.page }}" target="_blank" rel="noopener noreferrer">Get a key ↗</a>{% endif %}</span>
+    </label>
+    {% endfor %}
+    <div class="field">
+      <label for="key">Your key</label>
+      <div>
+        <input type="password" id="key" name="key" autocomplete="off" spellcheck="false" placeholder="{{ 'Saved: paste a new one to change it' if not needs_key else 'Paste your key here' }}">
+        <p class="hint">Checked with one tiny request, then kept in your AIHawk folder, readable by you alone.{% if from_environment %} A key set in your environment is used and wins over one typed here.{% endif %}</p>
+      </div>
+    </div>
+  </fieldset>
+  <button type="submit" class="primary" data-busy="Checking the key…">Save and continue</button>
+</form>
+
+{% elif step == "resume" %}
+<form method="post" action="/welcome/resume" enctype="multipart/form-data" class="settings">
+  <fieldset>
+    <legend>2. Your resume</legend>
+    {% if has_resume %}<p class="said good">Your resume is read{% if resume_name %} ({{ resume_name }}){% endif %}. Give another to replace it, or go on.</p>{% endif %}
+    <p class="hint">AIHawk reads it once to know what jobs to look for and how to fill forms. Files: {{ kinds }}.</p>
+    <input type="file" name="resume" accept="{{ kinds }}" {% if not has_resume %}required{% endif %}>
+  </fieldset>
+  <button type="submit" class="primary" data-busy="Reading your resume: about half a minute…">Read my resume</button>
+  {% if has_resume %}<a class="skip" href="/welcome?step=search">Keep this one and continue →</a>{% endif %}
+</form>
+
+{% elif step == "search" %}
+<form method="post" action="/welcome/search" class="settings">
+  <fieldset>
+    <legend>3. What to look for</legend>
+    <p class="hint">The job titles come from your resume. Everything else is on the Settings page any time.</p>
+    {% for field in fields %}
+    <div class="field">
+      <label for="f-{{ field.name }}">{{ field.label }}</label>
+      <div>
+        {% if field.kind == "choice" %}
+        <select id="f-{{ field.name }}" name="{{ field.name }}">
+          {% for value, label in field.choices %}<option value="{{ value }}" {% if now[field.name] == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+        {% elif field.kind == "number" %}
+        <input type="number" id="f-{{ field.name }}" name="{{ field.name }}" value="{{ now[field.name] }}" min="{{ field.low }}" max="{{ field.high }}" step="1">
+        {% else %}
+        <input type="text" id="f-{{ field.name }}" name="{{ field.name }}" value="{{ now[field.name] }}">
+        {% endif %}
+        {% if field.hint %}<p class="hint">{{ field.hint }}</p>{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </fieldset>
+  <button type="submit" class="primary">Save and continue</button>
+</form>
+
+{% else %}
+<section class="settings">
+  <fieldset>
+    <legend>4. Form questions</legend>
+    <p>Forms ask things a resume does not say: visa sponsorship, salary, start date, degree. AIHawk never guesses them, so a
+       form that asks one you have not answered stops for you. Answer them once on the Questions page.</p>
+    <p><a class="button primary" href="/questions">Answer the questions</a> <a class="skip" href="/">Later: show my jobs →</a></p>
+  </fieldset>
+</section>
+<p class="hint">Then press <strong>Find more jobs</strong> on the Jobs page: AIHawk searches and scores jobs for your resume.</p>
+{% endif %}
+
+<script>
+  document.querySelectorAll("form").forEach((form) => form.addEventListener("submit", () => {
+    const button = form.querySelector("[data-busy]");
+    if (button) { button.disabled = true; button.textContent = button.dataset.busy; }
+  }));
+</script>
+{% endblock %}

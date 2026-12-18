@@ -56,5 +56,5 @@ grouping.
 | **The AI model** | `llm.py` | Calls any provider (DeepSeek here) straight from your machine. |
 | **Follow-up** | `outreach.py` | Drafts a short note to the recruiter for you to send yourself. |
 | **The terminal screens** | `tui.py`, `screens.py`, `session.py` | The terminal app (`tui.py`), its dialogs (`screens.py`), and the search session they drive (`session.py`). |
-| **The web app** | `web/server.py`, `web/runner.py`, `web/settings.py`, `web/pages/`, `web/static/` | The same work in a browser page served from this computer only (`aihawk --web`): the server, the runner that applies and runs Autopilot for it, the Settings and Questions forms, its HTML pages, and their style and live script. |
+| **The web app** | `web/server.py`, `web/runner.py`, `web/settings.py`, `web/onboarding.py`, `web/pages/`, `web/static/` | The same work in a browser page served from this computer only (`aihawk --web`): the server, the runner that applies and runs Autopilot for it, the Settings and Questions forms, the first-run setup, its HTML pages, and their style and live script. |
 | **Costs and diagnostics** | `usage.py`, `telemetry.py`, `errors.py`, `text.py` | Token costs, usage counted locally only, error reports kept on your Mac, and text clean-up. |

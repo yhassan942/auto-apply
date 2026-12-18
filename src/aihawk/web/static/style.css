@@ -84,3 +84,17 @@ h1 { font-size: 22px; margin: 4px 0 12px; }
 button.primary { font: inherit; padding: 9px 18px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
 button:disabled { opacity: .45; cursor: default; }
 @media (max-width: 640px) { .field { grid-template-columns: 1fr; } }
+.steps { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 14px 0 18px; counter-reset: step; }
+.steps li { counter-increment: step; }
+.steps a { display: block; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.steps a::before { content: counter(step) ". "; }
+.steps li.now a { border-color: var(--accent); color: var(--ink); font-weight: 600; }
+.choice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.choice input { margin-top: 4px; }
+.field input[type=password] { font: inherit; width: 100%; max-width: 520px; padding: 7px 10px; border: 1px solid var(--line);
+       border-radius: 6px; background: var(--bg); color: var(--ink); }
+input[type=file] { font: inherit; margin: 8px 0 12px; }
+.skip { margin-left: 14px; }
+a.button { display: inline-block; padding: 9px 18px; border-radius: 6px; }
+a.button.primary { background: var(--accent); color: #fff; }
+a.button.primary:hover { text-decoration: none; }

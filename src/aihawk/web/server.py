@@ -26,6 +26,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from aihawk.store import Stored
+from aihawk.web import onboarding
 from aihawk.web import settings as settings_page
 from aihawk.web.runner import Busy, Runner
 
@@ -128,7 +129,9 @@ def make_app(home: Path, runner: Runner | None = None) -> Starlette:
     """The web app for the AIHawk folder `home`. `runner` runs the work the page starts (one of its own when not given)."""
     runner = runner or Runner(home)
 
-    async def jobs(request: Request) -> HTMLResponse:
+    async def jobs(request: Request) -> HTMLResponse | RedirectResponse:
+        if onboarding.step_now(runner.session):
+            return RedirectResponse("/welcome", status_code=303)
         # The runner's session store, on this event loop thread (see Runner): a store opened per page would clear the answers
         # of a form still running.
         items = runner.session.store.all()
@@ -210,6 +213,46 @@ def make_app(home: Path, runner: Runner | None = None) -> Starlette:
             pass
         return RedirectResponse("/", status_code=303)
 
+    async def welcome(request: Request, problem: str = "", step: str = "") -> HTMLResponse:
+        session = runner.session
+        step = step or request.query_params.get("step", "") or onboarding.step_now(session) or "search"
+        if step not in onboarding.STEPS:
+            step = "key"
+        return render(
+            "welcome.html", here="welcome", step=step, steps=onboarding.STEPS, problem=problem,
+            providers=onboarding.provider_rows(session.config), needs_key=bool(session.needs_key()),
+            has_resume=not session.needs_resume(), resume_name=session.resume_name() if not session.needs_resume() else "",
+            kinds=", ".join(onboarding.RESUME_KINDS),
+            fields=[settings_page.FIELDS[name] for name in SETUP_SEARCH], now=settings_page.current(session.config),
+            from_environment=session.config.key_from_environment(session.config.provider),
+        )
+
+    async def welcome_key(request: Request) -> HTMLResponse | RedirectResponse:
+        form = await request.form()
+        problem = await onboarding.save_provider_key(runner.session, str(form.get("provider", "")), str(form.get("key", "")))
+        if problem:
+            return await welcome(request, problem, "key")
+        return RedirectResponse("/welcome?step=" + ("key" if runner.session.needs_key() else "resume"), status_code=303)
+
+    async def welcome_resume(request: Request) -> HTMLResponse | RedirectResponse:
+        if runner.running():
+            return await welcome(request, "Something is running now: give the resume once it has ended.", "resume")
+        form = await request.form()
+        upload = form.get("resume")
+        if upload is None or isinstance(upload, str) or not upload.filename:
+            return await welcome(request, "Choose your resume file first.", "resume")
+        problem = await onboarding.read_resume(runner.session, upload.filename, await upload.read())
+        if problem:
+            return await welcome(request, problem, "resume")
+        return RedirectResponse("/welcome?step=search", status_code=303)
+
+    async def welcome_search(request: Request) -> HTMLResponse | RedirectResponse:
+        form = await request.form()
+        _, problems = settings_page.save_settings(runner.session, {key: str(value) for key, value in form.items()}, SETUP_SEARCH)
+        if problems:
+            return await welcome(request, " ".join(problems), "search")
+        return RedirectResponse("/welcome?step=questions", status_code=303)
+
     async def progress(request: Request) -> JSONResponse:
         return JSONResponse(runner.state())
 
@@ -232,6 +275,10 @@ def make_app(home: Path, runner: Runner | None = None) -> Starlette:
             Route("/questions", show_questions, methods=["GET"]),
             Route("/questions", change_questions, methods=["POST"]),
             Route("/retry", retry, methods=["POST"]),
+            Route("/welcome", welcome, methods=["GET"]),
+            Route("/welcome/key", welcome_key, methods=["POST"]),
+            Route("/welcome/resume", welcome_resume, methods=["POST"]),
+            Route("/welcome/search", welcome_search, methods=["POST"]),
             Mount("/static", StaticFiles(directory=static), name="static"),
         ],
         middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS), Middleware(same_origin)],
@@ -239,6 +286,8 @@ def make_app(home: Path, runner: Runner | None = None) -> Starlette:
     )
 
 
+# The settings asked during setup; the rest keep their defaults, and are on the Settings page.
+SETUP_SEARCH = ("places", "remote", "level", "experience_years")
 # Where the browser AIHawk drives can be watched.
 VIEWER = "http://localhost:6080"
 

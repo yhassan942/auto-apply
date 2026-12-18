@@ -89,12 +89,15 @@ def problem(field: Field, value: str) -> str:
     return ""
 
 
-def save_settings(session: Any, form: dict[str, str]) -> tuple[list[str], list[str]]:
+def save_settings(session: Any, form: dict[str, str], only: tuple[str, ...] = ()) -> tuple[list[str], list[str]]:
     """The settings that changed, saved one by one: the labels of those saved, and what was wrong with those not saved. When
-    a search setting changed, the jobs not tried yet are dropped, as the terminal does, so the next search is the new one's."""
+    a search setting changed, the jobs not tried yet are dropped, as the terminal does, so the next search is the new one's.
+    With `only`, the form holds those settings alone, and the others are left as they are."""
     before = current(session.config)
     saved, problems, searched = [], [], False
     for name, field in FIELDS.items():
+        if only and name not in only:
+            continue
         value = (form.get(name) or "").strip() if field.kind != "switch" else ("on" if form.get(name) else "off")
         if value == before[name]:
             continue
