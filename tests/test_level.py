@@ -69,3 +69,8 @@ def test_an_early_career_person_keeps_ii_and_leaves_iii() -> None:
 
 def test_nothing_is_left_out_while_the_level_and_years_are_unset() -> None:
     assert above_level("Principal Engineer", "15+ years of experience", "any", None) == ""
+
+
+def test_the_allowance_can_be_narrowed() -> None:
+    assert above_level("Software Engineer", "1 year of experience", "entry", 0, 1) == ""
+    assert above_level("Software Engineer", "2 years of experience", "entry", 0, 1) == "it asks for 2+ years of experience"

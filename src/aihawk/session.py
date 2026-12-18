@@ -376,7 +376,7 @@ class Session:
         title and the description when `texts` has it, by job id."""
         aside = {
             item.job.id: why for item in batch
-            if (why := above_level(item.job.title, texts.get(item.job.id, ""), self.config.level, self.config.experience_years))
+            if (why := above_level(item.job.title, texts.get(item.job.id, ""), self.config.level, self.config.experience_years, self.config.years_allowance))
         }
         if aside:
             self.store.set_statuses(list(aside), TOO_SENIOR)

@@ -9,7 +9,7 @@ from typing import Any
 
 import yaml
 
-from aihawk.level import LEVELS
+from aihawk.level import LEVELS, YEARS_ALLOWANCE
 
 CONFIG_FILE = "aihawk.yaml"
 # The keys a person typed in, one per provider, readable by its owner alone. A key in the provider's own variable wins.
@@ -194,6 +194,7 @@ class Config:
     # None leave every job in.
     level: str = "any"
     experience_years: int | None = None
+    years_allowance: int = YEARS_ALLOWANCE
     # How many browser windows apply at once, each to its own job.
     max_browsers: int = DEFAULT_MAX_BROWSERS
     # How many of them may be on one vendor's site at once: more is faster when a batch is mostly one vendor, and shows that
@@ -644,6 +645,7 @@ def load_config(workspace: Path) -> Config:
         verified_only=_flag(raw.get("verified_only", False), "verified_only"),
         level=_level(raw.get("level")),
         experience_years=_experience(raw.get("experience_years")),
+        years_allowance=_whole(raw.get("years_allowance", YEARS_ALLOWANCE), "years_allowance", 0, 20),
         strict_answers=_flag(raw.get("strict_answers", False), "strict_answers"),
         filters=Filters(
             _words(filters.get("include"), "filters.include"),

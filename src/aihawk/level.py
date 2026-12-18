@@ -29,7 +29,7 @@ ENTRY_WORDS = frozenset({"junior", "jr", "associate", "entry", "graduate", "grad
 ROLE_NOUN = r"(?:engineer|developer|programmer|swe|sde|analyst|scientist|consultant)"
 NUMBERED = re.compile(rf"\b{ROLE_NOUN}\s*[-,]?\s*(iv|v|iii|ii|i|[1-6])\b|\b(iv|iii|ii)\b", re.IGNORECASE)
 NUMBER_RANKS = {"i": 0, "1": 0, "ii": 1, "2": 1, "iii": 2, "3": 2, "iv": 3, "4": 3, "v": 3, "5": 3, "6": 3}
-# How many more years than the person has a description may ask for and still be in reach: under a year of experience
+# How many more years than the person has a description may ask for and still be in reach, unless years_allowance says: under a year of experience
 # keeps "2 years" and leaves out "3+ years".
 YEARS_ALLOWANCE = 2
 # "3+ years of experience", "5-7 years' professional experience", "minimum of 4 years in software development",
@@ -72,13 +72,13 @@ def years_asked(description: str) -> int | None:
     return min(found) if found else None
 
 
-def above_level(title: str, description: str, level: str, experience_years: int | None) -> str:
+def above_level(title: str, description: str, level: str, experience_years: int | None, allowance: int = YEARS_ALLOWANCE) -> str:
     """Why a job is above the person, in a few words, or empty when it is not (or nothing says so). `level` "any" and
     experience_years None leave the job in."""
     rank = title_rank(title)
     if rank is not None and rank > LEVELS.get(level, 99):
         return "the title is above your level"
     asked = years_asked(description)
-    if experience_years is not None and asked is not None and asked > experience_years + YEARS_ALLOWANCE:
+    if experience_years is not None and asked is not None and asked > experience_years + allowance:
         return f"it asks for {asked}+ years of experience"
     return ""
