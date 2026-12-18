@@ -111,6 +111,9 @@ class TextPrompt(ModalScreen[str | None]):
 
     @on(Input.Submitted)
     def answered(self, event: Input.Submitted) -> None:
+        # Enter pressed twice quickly submits twice: the second must not close a dialog that is already gone.
+        if not self.is_current:
+            return
         answer = event.value.strip()
         if self.check and (problem := self.check(answer)):
             self.query_one("#problem", Static).update(problem)
@@ -119,7 +122,8 @@ class TextPrompt(ModalScreen[str | None]):
         self.dismiss(answer if self.value is not None else answer or None)
 
     def action_skip(self) -> None:
-        self.dismiss(None)
+        if self.is_current:
+            self.dismiss(None)
 
     def action_open_link(self) -> None:
         if self.link:
