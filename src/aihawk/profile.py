@@ -221,7 +221,7 @@ async def install_resume(client: Gateway, config: Config, path: Path, store: Sto
 
 
 # The settings typed as text that are whole numbers in the settings file.
-WHOLE_NUMBER_SETTINGS = ("max_age_days", "max_browsers", "max_per_site", "experience_years", "years_allowance")
+WHOLE_NUMBER_SETTINGS = ("max_age_days", "max_browsers", "max_per_site", "experience_years", "years_allowance", "min_salary")
 
 
 def save_setting(config: Config, name: str, value: str) -> None:
@@ -239,7 +239,7 @@ def save_setting(config: Config, name: str, value: str) -> None:
         filters["exclude"] = words
     elif name == "remote":
         filters["remote"] = value.strip().lower()
-    elif name in ("auto_approve", "headless", "strict_answers", "verified_only", "accept_site_terms", "tailor_every_application"):
+    elif name in ("auto_approve", "headless", "strict_answers", "verified_only", "accept_site_terms", "tailor_every_application", "avoid_clearance"):
         settings[name] = value.strip().lower() in ("on", "true", "yes")
     elif value.strip():
         settings[name] = int(value) if name in WHOLE_NUMBER_SETTINGS and value.strip().isdigit() else value.strip()

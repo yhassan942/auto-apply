@@ -442,3 +442,31 @@ def test_with_tailor_every_application_each_job_is_tailored_before_it_goes(tmp_p
         assert order.index(f"tailor {job_id}") < order.index(f"apply {job_id}")
         assert order.count(f"tailor {job_id}") == 1
     assert any("resume not tailored (no answer)" in line for line in said)
+
+
+def test_dealbreakers_set_jobs_aside_before_scoring(tmp_path: Path) -> None:
+    from aihawk.store import Stored
+
+    (tmp_path / "aihawk.yaml").write_text("min_salary: 80000\nexclude_job_types: [contract]\n", encoding="utf-8")
+    session = session_with(tmp_path, 4)
+    session.store.set_answer("needs_sponsorship", "yes")
+    items: list[Stored] = session.store.with_status("new")[:4]
+    texts = {
+        items[0].job.id: "Salary $60,000 - $70,000.",
+        items[1].job.id: "We are unable to sponsor visas.",
+        items[2].job.id: "This is a 6-month contract role.",
+        items[3].job.id: "Salary $90,000. Sponsorship available.",
+    }
+    said: list[str] = []
+    kept = session._drop_dealbreakers(items, texts, said.append)
+    assert [item.job.id for item in kept] == [items[3].job.id]
+    notes = {item.job.id: item.note for item in session.store.all() if item.status == "dealbreaker"}
+    assert notes[items[0].job.id] == "Left out: it pays up to $70,000 a year, under your $80,000."
+    assert notes[items[1].job.id] == "Left out: it does not sponsor visas."
+    assert said == ["Of 4 jobs, 3 hit one of your dealbreakers: left out."]
+
+
+def test_no_dealbreakers_set_nothing_aside(tmp_path: Path) -> None:
+    session = session_with(tmp_path, 2)
+    items = session.store.with_status("new")
+    assert session._drop_dealbreakers(items, {item.job.id: "Unable to sponsor. $10/hr." for item in items}, lambda line: None) == items

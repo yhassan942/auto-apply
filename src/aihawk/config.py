@@ -9,6 +9,7 @@ from typing import Any
 
 import yaml
 
+from aihawk.dealbreakers import JOB_TYPES
 from aihawk.level import LEVELS, YEARS_ALLOWANCE
 
 CONFIG_FILE = "aihawk.yaml"
@@ -199,6 +200,10 @@ class Config:
     level: str = "any"
     experience_years: int | None = None
     years_allowance: int = YEARS_ALLOWANCE
+    # Dealbreakers (dealbreakers.py), read from a posting before it is scored: off until set.
+    min_salary: int | None = None
+    avoid_clearance: bool = False
+    exclude_job_types: tuple[str, ...] = ()
     # How many browser windows apply at once, each to its own job.
     max_browsers: int = DEFAULT_MAX_BROWSERS
     # How many of them may be on one vendor's site at once: more is faster when a batch is mostly one vendor, and shows that
@@ -577,6 +582,23 @@ def remote_countries(filters: Filters) -> tuple[str, ...]:
     return ()
 
 
+def _salary(value: object) -> int | None:
+    if value is None or value == "" or value == 0:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 10_000_000:
+        raise ConfigError(f"min_salary must be a whole yearly amount in dollars, like 70000, not {value!r}")
+    return value
+
+
+def _job_types(value: object) -> tuple[str, ...]:
+    if value is None or value == "":
+        return ()
+    words = [part.strip().lower().replace("-", "_") for part in value.split(",")] if isinstance(value, str) else value
+    if not isinstance(words, list | tuple) or any(word not in JOB_TYPES for word in words):
+        raise ConfigError(f"exclude_job_types must be some of {', '.join(JOB_TYPES)}, not {value!r}")
+    return tuple(dict.fromkeys(words))
+
+
 def _level(value: object) -> str:
     word = "any" if value is None else str(value).strip().lower()
     if word not in LEVELS:
@@ -652,6 +674,9 @@ def load_config(workspace: Path) -> Config:
         level=_level(raw.get("level")),
         experience_years=_experience(raw.get("experience_years")),
         years_allowance=_whole(raw.get("years_allowance", YEARS_ALLOWANCE), "years_allowance", 0, 20),
+        min_salary=_salary(raw.get("min_salary")),
+        avoid_clearance=_flag(raw.get("avoid_clearance", False), "avoid_clearance"),
+        exclude_job_types=_job_types(raw.get("exclude_job_types")),
         strict_answers=_flag(raw.get("strict_answers", True), "strict_answers"),
         filters=Filters(
             _words(filters.get("include"), "filters.include"),

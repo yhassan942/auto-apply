@@ -20,6 +20,7 @@ from aihawk.apply import LIMITS, MAILBOXES, NOTE, BrowserDidNotOpen, Outcome, Re
 from aihawk.apply import sign_in as sign_in_browser
 from aihawk.config import DEFAULT_MAX_PER_SITE, Config, ConfigError, key_variable, load_config, provider_name
 from aihawk.database import RECALL, Job, load_manifest, search
+from aihawk.dealbreakers import Rules, dealbreaker
 from aihawk.known import MEMORY, names
 from aihawk.level import above_level
 from aihawk.library import Library
@@ -57,7 +58,9 @@ TAILOR_AT_ONCE = 2
 # How many postings one read of the library brings the descriptions of: this round's and the next ones'.
 READ_AHEAD = 1000
 TOO_SENIOR = "too_senior"
-SET_ASIDE = ("closed", "walled", DUPLICATE, CAPPED, TOO_SENIOR)
+# Ruled out by one of the person's dealbreakers (dealbreakers.py), with why in its note.
+DEALBREAKER = "dealbreaker"
+SET_ASIDE = ("closed", "walled", DUPLICATE, CAPPED, TOO_SENIOR, DEALBREAKER)
 NOT_LISTED = ("new", "passed_over", *SET_ASIDE)
 # The folder of a job database shared by several AIHawk folders, when set.
 LIBRARY_ENV = "AIHAWK_LIBRARY"
@@ -344,6 +347,7 @@ class Session:
         own board is kept). Before any request, "too_senior" when its title is above the person's level (level.py), and
         "duplicate" or "capped" when it repeats a posting already kept (repeats.py)."""
         batch = self._drop_above_level(batch, {}, log)
+        batch = self._drop_dealbreakers(batch, {}, log)
         batch = self._drop_repeats(batch, log, listed)
         if not batch:
             return []
@@ -399,6 +403,25 @@ class Session:
             log(f"Of {len(batch):,} jobs, {len(aside):,} were above your level: left out.")
         return [item for item in batch if item.job.id not in aside]
 
+    def rules(self) -> Rules:
+        """The person's dealbreakers: their settings, and whether their answers say they need visa sponsorship."""
+        config = self.config
+        sponsorship = self.store.answers().get("needs_sponsorship", "").strip().lower() == "yes"
+        return Rules(config.min_salary, sponsorship, config.avoid_clearance, config.exclude_job_types)
+
+    def _drop_dealbreakers(self, batch: list[Stored], texts: dict[str, str], log: Log) -> list[Stored]:
+        """The postings none of the person's dealbreakers rules out, the others set aside as "dealbreaker" with why in their
+        note: by the title alone, or by the title and the description when `texts` has it, by job id."""
+        rules = self.rules()
+        if not rules.any():
+            return batch
+        aside = {item.job.id: why for item in batch if (why := dealbreaker(item.job.title, texts.get(item.job.id, ""), rules))}
+        for job_id, why in aside.items():
+            self.store.set_status(job_id, DEALBREAKER, note=f"Left out: {why}.")
+        if aside:
+            log(f"Of {len(batch):,} jobs, {len(aside):,} hit one of your dealbreakers: left out.")
+        return [item for item in batch if item.job.id not in aside]
+
     async def _within_reach(self, batch: list[Stored], log: Log) -> list[Job]:
         """The round's jobs with their descriptions, read from this computer and kept, less those whose description asks
         for more experience than the person has."""
@@ -417,6 +440,7 @@ class Session:
             by_id |= {item.job.id: text for item, text in zip(wanted, texts, strict=True)}
             by_id |= {item.job.id: "" for item in missing if item.job.id not in by_id}
         kept = self._drop_above_level(batch, by_id, log)
+        kept = self._drop_dealbreakers(kept, by_id, log)
         return [replace(item.job, description=by_id[item.job.id]) for item in kept]
 
     async def recheck(self, log: Log) -> int:

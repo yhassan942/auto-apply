@@ -200,7 +200,7 @@ CREATE TABLE IF NOT EXISTS learned_answers (
 # shortlisted is a status an older store may still hold, for a job waiting to be scored: see JEV_ONLY.
 SUBMITTED = ("submitted", "unconfirmed")
 # How far along a job is, for keeping one of two rows that turn out to be the same posting: a sent one is never lost.
-PROGRESS = ("new", "passed_over", "closed", "walled", "duplicate", "capped", "too_senior", "shortlisted", "scored", "failed", "blocked", "refused", "unconfirmed", "submitted")
+PROGRESS = ("new", "passed_over", "closed", "walled", "duplicate", "capped", "too_senior", "dealbreaker", "shortlisted", "scored", "failed", "blocked", "refused", "unconfirmed", "submitted")
 # The store's ids follow key.sql; 2 is the key that knows a Workday or SmartRecruiters posting under any of its links.
 KEY_VERSION = 2
 # 3: Jev alone scores; the jobs an older store left waiting or passed over, with no score, are new again.

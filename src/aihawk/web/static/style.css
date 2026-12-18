@@ -128,3 +128,5 @@ h2 { font-size: 15px; margin: 0 0 10px; }
 .as-table { margin-top: 8px; }
 .as-table table { margin-top: 6px; font-size: 13px; }
 .tip { position: fixed; z-index: 5; pointer-events: none; background: var(--ink); color: var(--bg); font-size: 12px; padding: 5px 8px; border-radius: 6px; white-space: nowrap; }
+.multi { display: flex; flex-wrap: wrap; gap: 6px 18px; padding-top: 7px; }
+.field input[type=number].wide { max-width: 180px; }

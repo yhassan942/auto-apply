@@ -359,3 +359,15 @@ def test_the_dashboard_draws_its_charts(tmp_path: Path, monkeypatch: pytest.Monk
         page = client.get("/dashboard").text
     assert "Applications sent per day" in page and page.count('class="mark"') == 2 and page.count('class="hbar hit"') >= 3
     assert "Sent and confirmed: 1" in page and "Show as a table" in page and "2.0¢" in page
+
+
+def test_dealbreakers_on_the_settings_page(web) -> None:
+    client, runner, _ = web
+    page = client.post("/settings", data={"min_salary": "70000", "exclude_job_types": ["internship", "contract"], "avoid_clearance": "on",
+                                          "remote": "on", "level": "any", "max_age_days": "15", "years_allowance": "2", "max_browsers": "5", "max_per_site": "2"}, headers=LOCAL).text
+    assert "Minimum yearly pay" in page and "Saved:" in page
+    config = runner.session.config
+    assert config.min_salary == 70000 and config.exclude_job_types == ("internship", "contract") and config.avoid_clearance
+    assert 'value="contract" checked' in page and 'value="part_time" checked' not in page
+    client.post("/settings", data={"min_salary": "", "remote": "on", "level": "any", "max_age_days": "15", "years_allowance": "2", "max_browsers": "5", "max_per_site": "2"}, headers=LOCAL)
+    assert runner.session.config.min_salary is None and runner.session.config.exclude_job_types == () and not runner.session.config.avoid_clearance

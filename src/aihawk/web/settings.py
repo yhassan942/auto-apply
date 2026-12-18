@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from aihawk.config import MAX_BROWSERS, ConfigError
+from aihawk.dealbreakers import JOB_TYPES, TYPE_WORDS
 from aihawk.level import LEVELS
 from aihawk.questions import QUESTIONS
 from aihawk.store import COMMON_ASKED, OWN_ANSWERS
@@ -50,6 +51,12 @@ SECTIONS: tuple[tuple[str, tuple[Field, ...]], ...] = (
         Field("experience_years", "Years of experience", "Leave empty to skip the years check.", "number", low=0, high=60),
         Field("years_allowance", "Years allowance", "How many more years than yours a job may ask for.", "number", low=0, high=20),
     )),
+    ("Dealbreakers", (
+        Field("min_salary", "Minimum yearly pay", "In dollars, like 70000. A job whose stated pay tops out below it is left out; one that states no pay is kept. Empty: off.", "number", low=0, high=10_000_000),
+        Field("exclude_job_types", "Leave out job types", "Read from the title and the description.", "multi",
+              tuple((name, TYPE_WORDS[name].removeprefix("an ").removeprefix("a ").capitalize()) for name in JOB_TYPES)),
+        Field("avoid_clearance", "No security clearance jobs", "Leave out jobs that require a security clearance.", "switch"),
+    )),
     ("Applying", (
         Field("tailor_every_application", "Tailor every resume", "Each application goes with a resume tailored to its job.", "switch"),
         Field("accept_site_terms", "Accept site terms", "AIHawk accepts a site's applicant terms for you (Oracle).", "switch"),
@@ -70,6 +77,8 @@ def current(config: Any) -> dict[str, str]:
         "max_age_days": str(config.max_age_days), "verified_only": _on(config.verified_only),
         "level": config.level, "experience_years": "" if config.experience_years is None else str(config.experience_years),
         "years_allowance": str(config.years_allowance),
+        "min_salary": str(config.min_salary or ""), "exclude_job_types": ",".join(config.exclude_job_types),
+        "avoid_clearance": _on(config.avoid_clearance),
         "tailor_every_application": _on(config.tailor_every_application), "accept_site_terms": _on(config.accept_site_terms),
         "max_browsers": str(config.max_browsers), "max_per_site": str(config.max_per_site),
         "headless": _on(config.headless), "auto_approve": _on(config.auto_approve),
@@ -84,9 +93,16 @@ def problem(field: Field, value: str) -> str:
     """What is wrong with what was typed for `field`, or nothing."""
     if field.kind == "number" and value and (not value.isdigit() or not field.low <= int(value) <= field.high):
         return f"{field.label}: type a whole number from {field.low} to {field.high}."
+    if field.kind == "multi" and any(part not in {name for name, _ in field.choices} for part in filter(None, value.split(","))):
+        return f"{field.label}: choose among the choices."
     if field.kind == "choice" and value not in {name for name, _ in field.choices}:
         return f"{field.label}: choose one of the choices."
     return ""
+
+
+def form_values(form: Any) -> dict[str, str]:
+    """A posted form as one text a name: a field with several boxes ticked (a "multi") gives them joined with commas."""
+    return {key: ",".join(str(value) for value in form.getlist(key)) for key in form}
 
 
 def save_settings(session: Any, form: dict[str, str], only: tuple[str, ...] = ()) -> tuple[list[str], list[str]]:
@@ -99,6 +115,8 @@ def save_settings(session: Any, form: dict[str, str], only: tuple[str, ...] = ()
         if only and name not in only:
             continue
         value = (form.get(name) or "").strip() if field.kind != "switch" else ("on" if form.get(name) else "off")
+        if name == "min_salary" and value == "0":
+            value = ""
         if value == before[name]:
             continue
         if wrong := problem(field, value):

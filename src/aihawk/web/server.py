@@ -47,6 +47,7 @@ STATUS_WORDS = {
     "refused": "Refused by the form",
     "blocked": "Blocked",
     "too_senior": "Above your level",
+    "dealbreaker": "Ruled out by you",
     "closed": "Closed",
     "walled": "Needs your sign-in",
     "duplicate": "Repeat",
@@ -187,7 +188,7 @@ def make_app(home: Path, runner: Runner | None = None) -> Starlette:
         if runner.running():
             return await show_settings(request, problems=["Settings can be changed once the work running now has ended."])
         form = await request.form()
-        saved, problems = settings_page.save_settings(runner.session, {key: str(value) for key, value in form.items()})
+        saved, problems = settings_page.save_settings(runner.session, settings_page.form_values(form))
         return await show_settings(request, saved, problems)
 
     async def show_questions(request: Request, changed: int | None = None) -> HTMLResponse:

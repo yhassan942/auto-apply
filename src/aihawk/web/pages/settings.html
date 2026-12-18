@@ -16,13 +16,18 @@
       <div>
         {% if field.kind == "switch" %}
         <label class="switch"><input type="checkbox" id="f-{{ field.name }}" name="{{ field.name }}" value="on" {% if now[field.name] == "on" %}checked{% endif %}> <span>{{ field.hint }}</span></label>
+        {% elif field.kind == "multi" %}
+        <div class="multi">
+          {% for value, words in field.choices %}<label><input type="checkbox" name="{{ field.name }}" value="{{ value }}" {% if value in now[field.name].split(",") %}checked{% endif %}> {{ words }}</label>{% endfor %}
+        </div>
+        {% if field.hint %}<p class="hint">{{ field.hint }}</p>{% endif %}
         {% elif field.kind == "choice" %}
         <select id="f-{{ field.name }}" name="{{ field.name }}">
           {% for value, words in field.choices %}<option value="{{ value }}" {% if now[field.name] == value %}selected{% endif %}>{{ words }}</option>{% endfor %}
         </select>
         {% if field.hint %}<p class="hint">{{ field.hint }}</p>{% endif %}
         {% elif field.kind == "number" %}
-        <input type="number" id="f-{{ field.name }}" name="{{ field.name }}" value="{{ now[field.name] }}" min="{{ field.low }}" max="{{ field.high }}" step="1">
+        <input type="number" id="f-{{ field.name }}" name="{{ field.name }}" value="{{ now[field.name] }}" min="{{ field.low }}" max="{{ field.high }}" step="1"{% if field.high > 1000 %} class="wide"{% endif %}>
         <p class="hint">{{ field.hint }}</p>
         {% else %}
         <input type="text" id="f-{{ field.name }}" name="{{ field.name }}" value="{{ now[field.name] }}">
