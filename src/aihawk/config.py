@@ -192,6 +192,8 @@ class Config:
     verified_only: bool = False
     # Whether AIHawk may accept a job site's applicant terms for the person, as Oracle's way in asks: off, such a job waits for them.
     accept_site_terms: bool = False
+    # Whether each application goes with a resume tailored to its job (tailor.py), made before its form and ahead of it.
+    tailor_every_application: bool = False
     # The person's level and years of experience: a job above them is set aside before it is scored (level.py). "any" and
     # None leave every job in.
     level: str = "any"
@@ -646,6 +648,7 @@ def load_config(workspace: Path) -> Config:
         headless=_flag(raw.get("headless", False), "headless"),
         verified_only=_flag(raw.get("verified_only", False), "verified_only"),
         accept_site_terms=_flag(raw.get("accept_site_terms", False), "accept_site_terms"),
+        tailor_every_application=_flag(raw.get("tailor_every_application", False), "tailor_every_application"),
         level=_level(raw.get("level")),
         experience_years=_experience(raw.get("experience_years")),
         years_allowance=_whole(raw.get("years_allowance", YEARS_ALLOWANCE), "years_allowance", 0, 20),

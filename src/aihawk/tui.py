@@ -1102,6 +1102,7 @@ class AIHawk(App[None]):
             ("remote", "Remote jobs", REMOTE_WORDS[config.filters.remote] + " (Enter changes)"),
             ("verified_only", "Verified jobs only", "on: only jobs marked ✓, confirmed open by their site" if config.verified_only else "off: every job not known to be closed"),
             ("common_questions", "Common form questions", "salary, start date, relocation, degree, equal-opportunity..."),
+            ("tailor_every_application", "Tailor every resume", "on: each application goes with a resume tailored to its job" if config.tailor_every_application else "off: your resume goes as it is, unless you tailor one (t)"),
             ("accept_site_terms", "Accept site terms", "on: AIHawk accepts a site's applicant terms for you (Oracle)" if config.accept_site_terms else "off: jobs whose site asks you to accept its terms wait for you"),
             ("max_age_days", "Posted within (days)", str(config.max_age_days)),
             ("max_browsers", "Windows at once", f"{config.max_browsers} (fewer when memory is low)"),
@@ -1153,6 +1154,10 @@ class AIHawk(App[None]):
                 search_again = True
             elif choice == "common_questions":
                 await self.ask_common_questions(again=True)
+            elif choice == "tailor_every_application":
+                tailoring = not self.session.config.tailor_every_application
+                self.session.change_setting("tailor_every_application", "on" if tailoring else "off")
+                self.say("Each application goes with a resume tailored to its job, made ahead while others are sent." if tailoring else "Your resume goes as it is, unless you tailor one with t.")
             elif choice == "accept_site_terms":
                 accepting = not self.session.config.accept_site_terms
                 self.session.change_setting("accept_site_terms", "on" if accepting else "off")

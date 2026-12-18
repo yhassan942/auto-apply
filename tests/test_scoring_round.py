@@ -412,3 +412,33 @@ def test_autopilot_starts_nothing_more_once_stopped(tmp_path: Path, monkeypatch:
     monkeypatch.setattr(session, "apply", applied)
     asyncio.run(session.autopilot(lambda line: None, lambda *_: None, lambda *_: None, stopping=lambda: len(sent) >= 3))
     assert len(sent) == 3
+
+
+def test_with_tailor_every_application_each_job_is_tailored_before_it_goes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from aihawk.apply import Outcome
+
+    (tmp_path / "aihawk.yaml").write_text("tailor_every_application: true\nmax_browsers: 1\n", encoding="utf-8")
+    session = session_with(tmp_path, 4)
+    for number in range(4):
+        session.store.set_score(f"p{number:03d}", 0.5)
+    order: list[str] = []
+
+    async def tailored(item: Any, log: Any) -> Any:
+        order.append(f"tailor {item.job.id}")
+        if item.job.id == "p002":
+            raise RuntimeError("no answer")
+
+    async def applied(item: Any, log: Any, note: Any = None, review: Any = None, window: int = 0) -> Outcome:
+        order.append(f"apply {item.job.id}")
+        return Outcome("submitted", "ok")
+
+    monkeypatch.setattr(session, "tailor", tailored)
+    monkeypatch.setattr(session, "_apply", applied)
+    monkeypatch.setattr(session, "outreach", lambda item: asyncio.sleep(0))
+    said: list[str] = []
+    results = asyncio.run(session.send(session.store.all(), said.append, lambda *_: None, lambda *_: None))
+    assert len(results) == 4
+    for job_id in ("p000", "p001", "p002", "p003"):
+        assert order.index(f"tailor {job_id}") < order.index(f"apply {job_id}")
+        assert order.count(f"tailor {job_id}") == 1
+    assert any("resume not tailored (no answer)" in line for line in said)

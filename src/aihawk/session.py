@@ -49,6 +49,9 @@ WIDE = 100
 # How many postings on a sign-in site are looked up at once on their employer's own board, before a round is scored.
 WALL_CHECKS_AT_ONCE = 8
 # The statuses of postings not in the person's list: waiting to be read, or set aside before they were.
+# With tailor_every_application: how many of the next jobs have their resumes tailored ahead, and how many at once.
+TAILOR_AHEAD = 3
+TAILOR_AT_ONCE = 2
 # How many postings one read of the library brings the descriptions of: this round's and the next ones'.
 READ_AHEAD = 1000
 TOO_SENIOR = "too_senior"
@@ -103,6 +106,9 @@ class Session:
         # The jobs whose descriptions were read from the library this session, those it had no text for included.
         self.described: set[str] = set()
         self.reading = asyncio.Lock()
+        # Resumes being tailored ahead of their applications (tailor_soon), by job id, and how many at once.
+        self.tailoring: dict[str, asyncio.Task[None]] = {}
+        self.tailor_slots = asyncio.Semaphore(TAILOR_AT_ONCE)
         # Scores kept from before their basis was: they came from the CV and the question AIHawk starts with.
         if self.config.cv.is_file():
             self.store.stamp_scores(self.score_basis())
@@ -486,18 +492,25 @@ class Session:
             for item in self.store.ready_to_retry():
                 if item.job.id not in taken:
                     return item
+            return next(iter(upcoming(1)), None)
+
+        def upcoming(count: int) -> list[Stored]:
+            found = []
             for item in self.store.all():
                 if item.status != "scored" or item.job.id in taken:
                     continue
                 if self.config.verified_only and item.checked != "open":
                     continue
-                return item
-            return None
+                found.append(item)
+                if len(found) == count:
+                    break
+            return found
 
         async def more() -> Stored | None:
             while not stopping():
                 if (item := best()) is not None:
                     taken.add(item.job.id)
+                    self.tailor_soon(upcoming(TAILOR_AHEAD))
                     return item
                 if not self.store.with_status("new"):
                     log("Autopilot: no jobs left to score. Refresh the listings or widen the search for more.")
@@ -565,6 +578,7 @@ class Session:
                     window = free.pop(0)
                     started += 1
                     begin(started, 0 if more else len(items), item, window)
+                    self.tailor_soon(pending)
                     told = (lambda line, item=item: note(item, line)) if note else None
                     running[asyncio.create_task(self.apply(item, log, told, review, window))] = (window, item)
                 ended, _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
@@ -611,12 +625,43 @@ class Session:
     async def apply(
         self, item: Stored, log: Log, note: Callable[[str], None] | None = None, review: Reviewer | None = None, window: int = 0,
     ) -> Outcome:
-        """One application (see _apply), its model calls counted under application and the job."""
+        """One application (see _apply), its model calls counted under application and the job. With tailor_every_application
+        its resume is tailored first, or waited for when it is being tailored ahead."""
+        if self.config.tailor_every_application:
+            await self.tailored(item, log)
         with staged("application", item.job.id):
             outcome = await self._apply(item, log, note, review, window)
         if outcome.status in SUBMITTED:
             await self.outreach(item)
         return outcome
+
+    def tailor_soon(self, items: list[Stored]) -> None:
+        """With tailor_every_application, the resumes of the next jobs to go (the first TAILOR_AHEAD of `items`) tailored in the
+        background, TAILOR_AT_ONCE at a time, so a window does not wait for its job's resume: about 40 seconds each."""
+        if not self.config.tailor_every_application:
+            return
+        for item in items[:TAILOR_AHEAD]:
+            if item.job.id not in self.tailoring and self.store.variant(item.job.id) is None:
+                self.tailoring[item.job.id] = asyncio.create_task(self._tailor_queued(item))
+
+    async def _tailor_queued(self, item: Stored) -> None:
+        async with self.tailor_slots:
+            await self.tailor(item, lambda line: None)
+
+    async def tailored(self, item: Stored, log: Log) -> None:
+        """The job's resume tailored, unless it was already: made now, or waited for when it is on its way. One that cannot be
+        made leaves the person's own resume to go, said in the log: an application is never held back for it."""
+        if self.store.variant(item.job.id) is not None:
+            return
+        task = self.tailoring.get(item.job.id)
+        if task is None:
+            task = self.tailoring[item.job.id] = asyncio.create_task(self._tailor_queued(item))
+        try:
+            await task
+        except Exception as error:  # noqa: BLE001  The resume as given still goes: a tailored one is a plus.
+            log(f"{item.job.company}: resume not tailored ({error}); your own goes with it.")
+        finally:
+            self.tailoring.pop(item.job.id, None)
 
     async def outreach(self, item: Stored) -> None:
         """A short note to the job's recruiter, drafted by the quick model and kept with the job, for the person to send: AIHawk
