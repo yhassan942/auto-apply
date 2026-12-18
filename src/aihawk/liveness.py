@@ -16,6 +16,10 @@ the site itself gives, which was measured on real closed and open postings and, 
 - Workday: the page is a script that draws itself, so the JSON the site reads is asked instead, and a closed job answers 403 with
   the error code S22.
 
+Every other site gets the general check (`generic`), used before a job is scored or shown (`verdicts`): a 404 or 410,
+a redirect to a "job not found" page, or the page saying in plain words that the job is gone (`GONE_WORDS`). A page that
+loads with none of these is "unclear", never "open": many sites show a closed job's page as if nothing happened.
+
 Only a clear sign of "closed" counts. A site that blocks plain requests (iCIMS), one that draws everything with a script (Oracle,
 ADP), every other vendor, a captcha, a 429, a timeout or any error means "unclear", and the application goes on as it always did.
 """
@@ -40,6 +44,7 @@ USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTM
 TIMEOUT = 8.0
 # How much of an answer is looked at: the title, an error code or the first keys of a JSON are all near its start.
 LOOKED_AT = 20000
+GENERAL_LOOKED_AT = 300000
 
 # The two boards whose jobs the public API at boards-api.greenhouse.io lists. The European boards have an API of their own,
 # where this one answers 404 for a job that is open.
@@ -48,6 +53,23 @@ GREENHOUSE_BOARDS = ("boards.greenhouse.io", "job-boards.greenhouse.io")
 WORKDAY_PATH = re.compile(r"^/(?:[a-z]{2}-[A-Z]{2}/)?([^/]+)/job/(.+)$")
 # What a person's "apply" button adds to a Workday job's address, which the job's own JSON does not have.
 WORKDAY_APPLY = re.compile(r"/(?:apply|applyManually)/?$")
+
+
+# How many postings are asked at once by `verdicts`: enough to check a round of 100 in a few seconds, few enough not to
+# look like an attack on any one site.
+AT_ONCE = 16
+# A page that says the job is gone, in the words sites use. Each phrase is specific to a closed job or a missing page, so
+# that an open posting that mentions "available" or "closed" somewhere is never caught.
+GONE_WORDS = re.compile(
+    r"no longer accepting applications|(?:job|position|posting|role|opportunity|vacancy) (?:is|has been) (?:no longer available|"
+    r"closed|filled|removed|expired)|this (?:job|position|posting|role) is no longer|position has (?:been|already been) filled|"
+    r"job (?:posting )?(?:not found|no longer exists)|(?:job|position|page) you(?: are|'re) looking for (?:is no longer|"
+    r"(?:could|can)(?:no|')t be found|cannot be found|(?:does not|doesn't) exist|has been (?:removed|filled|closed))|"
+    r"page (?:was|has been) (?:moved, deleted|deleted|removed)|this job has expired|no longer (?:open|active) for applications",
+    re.IGNORECASE,
+)
+# Where a site sends a closed job's address: its "not found" or error page.
+GONE_ADDRESSES = re.compile(r"job-?not-?found|jobnotfound|/expired|/oops|not-?available|error=true|/404\b", re.IGNORECASE)
 
 
 def title_of(text: str) -> str:
@@ -128,6 +150,10 @@ def classify(check: str, status: int, final_url: str, text: str = "") -> str:
         if status == 200 and "jobPostingInfo" in text:
             return OPEN
         return CLOSED if status == 403 and _workday_error(text) == "S22" else UNCLEAR
+    if check == "generic":
+        if status in (404, 410) or GONE_ADDRESSES.search(final):
+            return CLOSED
+        return CLOSED if status == 200 and GONE_WORDS.search(text) else UNCLEAR
     return UNCLEAR
 
 
@@ -155,13 +181,49 @@ def plan(url: str) -> tuple[str, str] | None:
     return None
 
 
+def plan_any(url: str) -> tuple[str, str] | None:
+    """The request for any posting: its vendor's own check when there is one, else the general one. None for an address that
+    is not a web page's."""
+    if (made := plan(url)) is not None:
+        return made
+    if urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).hostname:
+        return None
+    return "generic", url
+
+
+async def verdicts(urls: list[str], client: httpx.AsyncClient | None = None) -> list[str]:
+    """Open, closed or unclear for each posting, in the order given, AT_ONCE at a time, each within TIMEOUT. Never raises: a
+    check that fails is "unclear", and the job is kept."""
+    gate = asyncio.Semaphore(AT_ONCE)
+
+    async def one(url: str, client: httpx.AsyncClient) -> str:
+        made = plan_any(url)
+        if made is None:
+            return UNCLEAR
+        async with gate:
+            try:
+                verdict = await asyncio.wait_for(_ask(client, *made), TIMEOUT)
+                if made[0] == "greenhouse" and verdict == UNCLEAR and (api := greenhouse_api(url)):
+                    verdict = await asyncio.wait_for(_ask(client, "greenhouse_api", api), TIMEOUT)
+                return verdict
+            except Exception:  # noqa: BLE001  Not an answer: the job is kept.
+                return UNCLEAR
+
+    if client is not None:
+        return list(await asyncio.gather(*(one(url, client) for url in urls)))
+    async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=True, max_redirects=5) as own:
+        return list(await asyncio.gather(*(one(url, own) for url in urls)))
+
+
 async def _ask(client: httpx.AsyncClient, check: str, target: str) -> str:
     """One request, and what its answer says. The body is read whole by httpx, so only its start is looked at."""
     answer = await client.get(
         target, headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/json;q=0.9,*/*;q=0.5", "Accept-Language": "en-US,en;q=0.9"}
     )
-    # Dayforce's state sits near the end of a page of some 400,000 characters: that page is read whole.
-    return classify(check, answer.status_code, str(answer.url), answer.text if check == "dayforce" else answer.text[:LOOKED_AT])
+    # Dayforce's state sits near the end of a page of some 400,000 characters: that page is read whole. A general page's
+    # "no longer available" comes after its head of scripts and styles, so more of it is read.
+    looked_at = None if check == "dayforce" else GENERAL_LOOKED_AT if check == "generic" else LOOKED_AT
+    return classify(check, answer.status_code, str(answer.url), answer.text[:looked_at])
 
 
 async def _verdict(url: str, client: httpx.AsyncClient) -> str:

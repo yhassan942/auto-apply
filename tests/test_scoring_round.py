@@ -190,3 +190,36 @@ def test_a_round_keeps_the_fit_behind_each_score(tmp_path: Path) -> None:
     session = session_with(tmp_path, 3)
     read(session)
     assert session.store.fit("p002") == Fit(0.5, ("Python",), ("Go",))
+
+
+def test_a_closed_posting_is_set_aside_before_the_model_reads_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = session_with(tmp_path, 3)
+    session.store.add(Job("gone", "Firm", "Engineer gone", "Rome", "https://acme.example/gone", "https://acme.example/gone", "", 0.9))
+    read_by_model: list[str] = []
+
+    async def scripted(client: Any, model: str, cv: str, jobs: list[Job], asked: str, why: Any) -> list[Any]:
+        read_by_model.extend(job.id for job in jobs)
+        return [Fit(0.5, (), ()) for _ in jobs]
+
+    async def one_closed(urls: list[str], client: Any = None) -> list[str]:
+        return ["closed" if url.endswith("/gone") else "unclear" for url in urls]
+
+    monkeypatch.setattr(session_module, "fits", scripted)
+    monkeypatch.setattr(session_module, "verdicts", one_closed)
+    said: list[str] = []
+    assert asyncio.run(session.read(said.append)) == 3
+    assert "gone" not in read_by_model
+    assert [item.job.id for item in session.store.with_status("closed")] == ["gone"]
+    assert said == ["1 of 4 jobs had closed and were left out."]
+
+
+def test_a_round_whose_postings_all_closed_scores_nothing_and_leaves_none_new(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = session_with(tmp_path, 2)
+
+    async def all_closed(urls: list[str], client: Any = None) -> list[str]:
+        return ["closed"] * len(urls)
+
+    monkeypatch.setattr(session_module, "verdicts", all_closed)
+    assert read(session) == 0
+    assert session.store.with_status("new") == []
+    assert len(session.store.with_status("closed")) == 2

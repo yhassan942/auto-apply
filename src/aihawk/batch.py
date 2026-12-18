@@ -98,7 +98,8 @@ def search(home: Path | None, rounds: int) -> None:
                     got = await session.read(lambda line: click.echo(line, err=True))
                 except NotAnswering:
                     break
-                if not got:
+                # A round can score nothing because all its postings had closed: the search ends only when none is left to read.
+                if not got and not session.store.with_status("new"):
                     break
                 scored += got
             return found, scored

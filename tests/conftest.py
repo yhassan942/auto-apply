@@ -51,6 +51,12 @@ def no_posting_check_over_the_network(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(session, "posting_is_closed", open_posting)
 
+    # Before a round is scored, every posting of it is checked the same way: in a test none has closed.
+    async def none_closed(urls: list[str], client: Any = None) -> list[str]:
+        return ["unclear"] * len(urls)
+
+    monkeypatch.setattr(session, "verdicts", none_closed)
+
 
 @pytest.fixture(autouse=True)
 def no_preflight_over_the_network(monkeypatch: pytest.MonkeyPatch) -> None:

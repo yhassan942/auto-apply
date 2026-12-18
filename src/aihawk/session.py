@@ -21,7 +21,7 @@ from aihawk.config import DEFAULT_MAX_PER_SITE, Config, ConfigError, key_variabl
 from aihawk.database import RECALL, load_manifest, search
 from aihawk.known import MEMORY, names
 from aihawk.library import Library
-from aihawk.liveness import posting_is_closed
+from aihawk.liveness import CLOSED, posting_is_closed, verdicts
 from aihawk.llm import ACCOUNT_CAUSES, SPEND, Gateway, Mark, cause, make_client, no_credit, not_answering, refused, sees_pictures, staged
 from aihawk.outreach import draft as draft_outreach
 from aihawk.plugins import Plugin, always_plugins, load_plugins, plugin_for
@@ -272,6 +272,10 @@ class Session:
         batch = self.store.with_status("new")[:WIDE]
         if not batch:
             return 0
+        batch = await self._drop_closed(batch, log)
+        if not batch:
+            # Every posting of this round had closed: the next round is read on the next call.
+            return 0
         started = time.monotonic()
         # From this computer, by the posting's address: a job kept from an earlier build has its text there too.
         texts = await asyncio.to_thread(self.library.descriptions, [item.job.url for item in batch])
@@ -305,6 +309,16 @@ class Session:
         if any(unjudged):
             raise NotAnswering
         return answered
+
+    async def _drop_closed(self, batch: list[Stored], log: Log) -> list[Stored]:
+        """The postings of a round that are not clearly closed. The closed ones are set aside as "closed", never scored or
+        shown: a plain request each, before any model is paid for them."""
+        found = await verdicts([item.job.apply_url or item.job.url for item in batch])
+        closed = [item.job.id for item, verdict in zip(batch, found, strict=True) if verdict == CLOSED]
+        if closed:
+            self.store.set_statuses(closed, "closed")
+            log(f"{len(closed):,} of {len(batch):,} jobs had closed and were left out.")
+        return [item for item, verdict in zip(batch, found, strict=True) if verdict != CLOSED]
 
     def resume_name(self) -> str:
         """The name of the file the person gave as their resume; empty when it was not kept."""
