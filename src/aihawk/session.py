@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import replace
@@ -31,6 +32,7 @@ from aihawk.quickfill import STRICT
 from aihawk.readiness import INSTRUCTIONS, browser_blockers
 from aihawk.render import fit as fit_page
 from aihawk.render import template_text
+from aihawk.repeats import CAPPED, DUPLICATE, repeats
 from aihawk.replay import BOOK, FORM_FAULTS
 from aihawk.scoring import NOT_JUDGED, NotAnswering, basis, estimated_cost, fits, question, score
 from aihawk.signin import PROFILE_SKIPPED, Account, mailbox_reader
@@ -44,6 +46,8 @@ from aihawk.telemetry import Telemetry, vendor_of
 WIDE = 100
 # How many postings on a sign-in site are looked up at once on their employer's own board, before a round is scored.
 WALL_CHECKS_AT_ONCE = 8
+# The statuses of postings not in the person's list: waiting to be read, or set aside before they were.
+NOT_LISTED = ("new", "passed_over", "closed", "walled", DUPLICATE, CAPPED)
 # The folder of a job database shared by several AIHawk folders, when set.
 LIBRARY_ENV = "AIHAWK_LIBRARY"
 
@@ -316,7 +320,10 @@ class Session:
         """The postings of a round that can be applied to, each checked with a plain request or two before any model is paid
         for it. Set aside, never scored or shown: "closed" when the page says the job is gone, "walled" when its form is on a
         site that wants your own sign-in and walled_sites leaves that site to you (a board's posting found on the employer's
-        own board is kept)."""
+        own board is kept). Before any request, "duplicate" or "capped" when it repeats a posting already kept (repeats.py)."""
+        batch = self._drop_repeats(batch, log)
+        if not batch:
+            return []
         found = await verdicts([item.job.apply_url or item.job.url for item in batch])
         closed = {item.job.id for item, verdict in zip(batch, found, strict=True) if verdict == CLOSED}
         gate = asyncio.Semaphore(WALL_CHECKS_AT_ONCE)
@@ -339,6 +346,20 @@ class Session:
         if said:
             log(f"Of {len(batch):,} jobs, {' and '.join(said)}: left out.")
         return [item for item in batch if item.job.id not in closed | walls]
+
+    def _drop_repeats(self, batch: list[Stored], log: Log) -> list[Stored]:
+        """The round's postings that repeat none already kept, the others set aside by what they repeat."""
+        listed = [item for item in self.store.all() if item.status not in NOT_LISTED]
+        aside = repeats(listed, batch, self.config.max_per_company)
+        for status in (DUPLICATE, CAPPED):
+            if ids := [job_id for job_id, why in aside.items() if why == status]:
+                self.store.set_statuses(ids, status)
+        if aside:
+            counts = Counter(aside.values())
+            said = [f"{counts[DUPLICATE]:,} repeated a job already listed"] if counts[DUPLICATE] else []
+            said += [f"{counts[CAPPED]:,} were past {self.config.max_per_company} from one company"] if counts[CAPPED] else []
+            log(f"Of {len(batch):,} jobs, {' and '.join(said)}: left out.")
+        return [item for item in batch if item.job.id not in aside]
 
     def resume_name(self) -> str:
         """The name of the file the person gave as their resume; empty when it was not kept."""

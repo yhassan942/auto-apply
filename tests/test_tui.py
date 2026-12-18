@@ -1019,7 +1019,7 @@ def test_a_posting_with_no_description_is_scored_on_its_title_and_no_page_is_rea
     session._client = ScriptedModelForApp()  # type: ignore[assignment]
     asyncio.run(session.load_resume(resume))
     session.store.add(Job("bare", "Firm", "Python Engineer", "Milan", "https://a.example/1", "https://a.example/1", "", 1.0))
-    session.store.add(Job("told", "Firm", "Python Engineer", "Milan", "https://a.example/2", "https://a.example/2", "Stored text.", 1.0))
+    session.store.add(Job("told", "Other Firm", "Python Engineer", "Milan", "https://a.example/2", "https://a.example/2", "Stored text.", 1.0))
 
     def no_page(*_: Any, **__: Any) -> None:
         raise AssertionError("a page was read from the person's computer")

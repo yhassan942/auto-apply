@@ -49,7 +49,7 @@ grouping.
 | **Reading your resume** | `profile.py` | Turns your resume into the search plan, places and contact answers, and saves Settings changes. |
 | **Finding jobs** | `library.py`, `database.py` | Download the shared job list; search it by job titles, places and remote. |
 | **Scoring jobs** | `scoring.py` | Asks the decision model how well each job fits your resume, from 1 to 5. |
-| **Checking a job is real** | `liveness.py`, `preflight.py`, `employer.py` | Whether each posting is still open, checked before it is scored or shown; then, before applying, the employer's own form. |
+| **Checking a job is real** | `repeats.py`, `liveness.py`, `preflight.py`, `employer.py` | Before a job is scored or shown: whether it repeats one already listed, whether it is still open, and whether it is behind a sign-in; then, before applying, the employer's own form. |
 | **Tailoring the resume** | `tailor.py`, `render.py` | Rewrite the resume for one job from your CV only, then typeset it as a one-page PDF. |
 | **Filling application forms** | `apply.py`, `form_tools.py`, `quickfill.py`, `known.py`, `drivers.py`, `plugins.py`, `replay.py`, `recorder.py`, `signin.py` | Drive the browser through a form: answers known without a model, site-specific code, saved fills to replay, Workday sign-in, and the model for the rest. |
 | **The browser** | `browser_server.py`, `readiness.py` | Start the browser at a human typing pace; check this computer can run it. |

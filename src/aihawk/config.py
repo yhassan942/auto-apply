@@ -38,6 +38,8 @@ DEFAULT_REVIEW_MINUTES = 15
 DEFAULT_MAX_BROWSERS = 5
 # How many of those windows may work on one application site's vendor at once (Greenhouse, Lever, Workday, Ashby...).
 DEFAULT_MAX_PER_SITE = 2
+# The most postings one company keeps in a search's list (repeats.py); 0 for no limit.
+DEFAULT_MAX_PER_COMPANY = 5
 # The most one form may take of the model before it is left for the person: turns, and tokens sent in all.
 DEFAULT_MAX_FORM_TURNS = 40
 DEFAULT_MAX_FORM_TOKENS = 400_000
@@ -184,6 +186,7 @@ class Config:
     # How many of them may be on one vendor's site at once: more is faster when a batch is mostly one vendor, and shows that
     # site more forms from one person at a time.
     max_per_site: int = DEFAULT_MAX_PER_SITE
+    max_per_company: int = DEFAULT_MAX_PER_COMPANY
     # The most one form may take of the model: turns, and tokens sent in all.
     max_form_turns: int = DEFAULT_MAX_FORM_TURNS
     max_form_tokens: int = DEFAULT_MAX_FORM_TOKENS
@@ -596,6 +599,7 @@ def load_config(workspace: Path) -> Config:
         walled_sites=_walled(raw.get("walled_sites")),
         max_browsers=_browsers(raw.get("max_browsers", DEFAULT_MAX_BROWSERS)),
         max_per_site=_per_site(raw.get("max_per_site", DEFAULT_MAX_PER_SITE)),
+        max_per_company=_whole(raw.get("max_per_company", DEFAULT_MAX_PER_COMPANY), "max_per_company", 0, 1000),
         review_minutes=_review(raw.get("review_minutes", DEFAULT_REVIEW_MINUTES)),
         auto_approve=_flag(raw.get("auto_approve", False), "auto_approve"),
         headless=_flag(raw.get("headless", False), "headless"),

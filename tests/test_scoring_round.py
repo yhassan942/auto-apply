@@ -40,7 +40,7 @@ def session_with(tmp_path: Path, count: int) -> Session:
     (tmp_path / "cv.md").write_text("# Ada Rossi\n", encoding="utf-8")
     session = Session(tmp_path)
     for number in range(count):
-        session.store.add(Job(f"p{number:03d}", "Firm", f"Engineer {number}", "Rome", "u", "a", "", number / count))
+        session.store.add(Job(f"p{number:03d}", f"Firm {number}", f"Engineer {number}", "Rome", "u", "a", "", number / count))
     # The scripted verdict never calls the client, so a placeholder stands in for it.
     session._client = SimpleNamespace()  # type: ignore[assignment]
     return session
@@ -271,3 +271,21 @@ def test_a_board_posting_found_on_the_employers_own_board_is_kept(tmp_path: Path
     monkeypatch.setattr(session_module, "route", found_on_lever)
     assert read(session) == 2
     assert session.store.with_status("walled") == []
+
+
+def test_repeats_are_set_aside_before_any_check_or_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = session_with(tmp_path, 0)
+    for number, title in enumerate(["Sr Java Developer", "Sr. Java Developer (Remote)", "Python Developer"]):
+        session.store.add(Job(f"r{number}", "Rapinno Tech Inc", title, "Rome", f"https://r.example/{number}", "", "", 0.9 - number / 10))
+    checked: list[str] = []
+
+    async def record(urls: list[str], client: Any = None) -> list[str]:
+        checked.extend(urls)
+        return ["unclear"] * len(urls)
+
+    monkeypatch.setattr(session_module, "verdicts", record)
+    said: list[str] = []
+    assert asyncio.run(session.read(said.append)) == 2
+    assert [item.job.id for item in session.store.with_status("duplicate")] == ["r1"]
+    assert "https://r.example/1" not in checked
+    assert said == ["Of 3 jobs, 1 repeated a job already listed: left out."]
