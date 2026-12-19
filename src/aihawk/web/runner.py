@@ -190,12 +190,33 @@ class Runner:
             self.say("Autopilot is stopping: no new form starts, and the ones open finish.")
 
     def find(self) -> None:
-        """The next round of jobs read and scored, as the terminal does when the list runs low."""
+        """The job library brought up to date, searched, and the next round of jobs scored, as the terminal does."""
 
         async def work() -> None:
-            self.say("Finding and scoring more jobs.")
-            found = await self.session.read(self.say)
-            self.say(f"{found} more job{'' if found == 1 else 's'} scored." if found else "No new jobs found.")
+            session = self.session
+            # The job library on this computer brought up to date first: all of it the first time (a long download), what is
+            # new since the last time after that. Without it there is nothing to search, and nothing to score.
+            first = not session.library.complete()
+            self.say("Getting the jobs, first time only: this download takes a while." if first else "Checking for new jobs.")
+            told = [-1]
+
+            def downloaded(done: int, total: int) -> None:
+                # One line for each tenth of the download, not one every half second.
+                tenth = int(done * 10 / total) if total else 0
+                if first and tenth > told[0]:
+                    told[0] = tenth
+                    self.say(f"Getting the jobs: {done / 1e6:,.0f} of {total / 1e6:,.0f} MB.")
+
+            await session.sync(lambda done, size: None, lambda: None, downloaded)
+            new = await session.find()
+            self.say(f"{new:,} new job{'' if new == 1 else 's'} match your search." if new else "No new jobs match your search.")
+            # Scored a round at a time, as the terminal does: a round whose postings were all set aside (closed, too senior)
+            # goes on to the next, until one is scored or none is left.
+            self.say("Scoring the best of them.") if session.store.with_status("new") else None
+            found = 0
+            while not found and session.store.with_status("new"):
+                found = await session.read(self.say)
+            self.say(f"{found} job{'' if found == 1 else 's'} scored." if found else "No new jobs to score.")
 
         self._start(FINDING, work)
 

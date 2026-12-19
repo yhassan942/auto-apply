@@ -70,8 +70,19 @@ from aihawk.web.runner import Runner
 LOCAL = {"origin": "http://localhost"}
 
 
+class FakeLibrary:
+    """The job library: not on this computer until the first sync brings it."""
+
+    def __init__(self) -> None:
+        self.here = False
+
+    def complete(self) -> bool:
+        return self.here
+
+
 class FakeSession:
     def __init__(self, home: Path) -> None:
+        self.library = FakeLibrary()
         self.store = Store(load_config(home).store_file)
         self.home = home
         self.config = load_config(home)
@@ -97,6 +108,15 @@ class FakeSession:
 
     async def read(self, log):
         return 4
+
+    async def sync(self, progress, arrived, on_bytes=lambda done, total: None):
+        for done in (50_000_000, 100_000_000):
+            on_bytes(done, 100_000_000)
+        self.library.here = True
+
+    async def find(self):
+        found = [Job(f"https://found.example/{n}", f"Found{n}", "Engineer", "Remote", f"https://found.example/{n}", "", "") for n in range(2)]
+        return self.store.add_all(found)
 
     # Set up already, unless a test says otherwise.
     key_missing = ""
@@ -181,9 +201,17 @@ def test_autopilot_starts_and_stops(web) -> None:
 
 
 def test_finding_more_jobs(web) -> None:
-    client, _, _ = web
+    client, runner, _ = web
     client.post("/find", headers=LOCAL)
-    assert any("4 more jobs scored." in line for line in settle(client, lambda state: not state["running"] and len(state["log"]) > 1)["log"])
+    log = settle(client, lambda state: not state["running"] and len(state["log"]) > 1)["log"]
+    # The library downloaded first, then searched, then the best scored.
+    assert log[0].startswith("Getting the jobs, first time only") and "Getting the jobs: 100 of 100 MB." in log
+    assert "2 new jobs match your search." in log and log[-1] == "4 jobs scored."
+    assert {"Found0", "Found1"} <= {item.job.company for item in runner.session.store.all()}
+    # The next time, only what is new since.
+    client.post("/find", headers=LOCAL)
+    log = settle(client, lambda state: not state["running"] and state["log"][-1].endswith("scored."))["log"]
+    assert "Checking for new jobs." in log and "No new jobs match your search." in log
 
 
 def test_another_site_cannot_press_the_buttons(web) -> None:
@@ -249,7 +277,7 @@ def test_saving_the_questions_at_the_end_of_setup_starts_the_first_search(tmp_pa
         assert answer.status_code == 303 and answer.headers["location"] == "/"
         settle(client, lambda state: not state["running"])
         assert runner.session.store.answers()["salary_expectation"] == "70000"
-        assert "4 more jobs scored." in str(client.get("/progress").json())
+        assert "2 new jobs match your search." in client.get("/progress").json()["log"]
         # Saved from the Questions page itself: the page again, no search.
         assert "1 answer saved." in client.post("/questions", data={"q:gpa": "3.5"}, headers=LOCAL).text
 
