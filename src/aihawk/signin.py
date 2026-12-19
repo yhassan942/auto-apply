@@ -32,7 +32,10 @@ from urllib.parse import quote, urlsplit
 STAGE = r"""(() => {
   const one = (name) => document.querySelector(`[data-automation-id="${name}"]`);
   const shown = (el) => !!el && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
-  const errors = Array.from(document.querySelectorAll('[data-automation-id="errorMessage"], [role="alert"]'))
+  // The page's errors, and those shown beside a field it marks invalid (a password it refuses says so only there).
+  const beside = Array.from(document.querySelectorAll('[aria-invalid="true"]')).filter(shown)
+    .flatMap((el) => (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)));
+  const errors = Array.from(new Set([...document.querySelectorAll('[data-automation-id="errorMessage"], [role="alert"]'), ...beside]))
     .filter(shown).map((el) => el.innerText.trim()).filter(Boolean).join(' | ').slice(0, 400);
   const checked = !!(one('createAccountCheckbox') && one('createAccountCheckbox').checked);
   // Some sites' Create Account form has no terms box (eBay's, recorded on 2026-12-05).
@@ -139,6 +142,12 @@ def _control(name: str) -> str:
     return f'[data-automation-id="{name}"]'
 
 
+def _script_click(name: str) -> str:
+    """A click by the page's own script: on many Workday sites a clear layer (click_filter) lies over a button, so the browser's
+    click lands on that layer and is refused, and the page never moves."""
+    return f"(() => {{ const el = document.querySelector('{_control(name)}'); if (!el) return false; el.click(); return true; }})()"
+
+
 async def is_workday(session: Any, vendor: str) -> dict[str, Any] | None:
     """The page, when it is a Workday page of the way in or Workday's form: on a Workday host it is given time to draw. None
     on any other page."""
@@ -164,6 +173,13 @@ async def workday(session: Any, account: Account, page: dict[str, Any] | None = 
         steps += 1
         return not getattr(await session.call_tool(name, arguments), "isError", True)
 
+    async def press(control: str) -> bool:
+        """A button clicked: by the browser, else by the page's script when the browser's click was refused."""
+        if await act("browser_click", {"selector": _control(control)}):
+            return True
+        result = await session.call_tool("browser_evaluate", {"expression": _script_click(control)})
+        return "true" in "".join(getattr(part, "text", "") for part in getattr(result, "content", []) or [])
+
     def stop(reason: str, summary: str) -> SignIn:
         return SignIn(False, made, reason, summary, steps)
 
@@ -176,11 +192,11 @@ async def workday(session: Any, account: Account, page: dict[str, Any] | None = 
         if stage == "form":
             return SignIn(True, made, steps=steps)
         if stage == "posting":
-            await act("browser_click", {"selector": _control("adventureButton")})
+            await press("adventureButton")
         elif stage == "start":
-            await act("browser_click", {"selector": _control("applyManually")})
+            await press("applyManually")
         elif stage == "options":
-            await act("browser_click", {"selector": _control("SignInWithEmailButton")})
+            await press("SignInWithEmailButton")
         elif stage == "email":
             if signed and NO_ACCOUNT.search(errors) and not created:
                 want_create = True
@@ -189,18 +205,18 @@ async def workday(session: Any, account: Account, page: dict[str, Any] | None = 
                             "tried again, since a few wrong ones lock the account: sign in yourself, or reset the password to the "
                             "account_password from your answers.")
             if want_create and not created:
-                await act("browser_click", {"selector": _control("createAccountLink")})
+                await press("createAccountLink")
             else:
                 await act("browser_type", {"selector": _control("email"), "text": account.email})
                 await act("browser_type", {"selector": _control("password"), "text": account.password})
-                await act("browser_click", {"selector": _control("signInSubmitButton")})
+                await press("signInSubmitButton")
                 signed = True
         elif stage == "create":
             if created:
                 if EXISTS.search(errors) and not signed:
                     # An account made before AIHawk knew of it: signed in to with the account password, once.
                     want_create = False
-                    await act("browser_click", {"selector": _control("signInLink")})
+                    await press("signInLink")
                 else:
                     return stop(LOGIN, f"Workday did not make the account for {account.email}: {errors or 'no reason shown'}.")
             else:
@@ -209,7 +225,7 @@ async def workday(session: Any, account: Account, page: dict[str, Any] | None = 
                 await act("browser_type", {"selector": _control("verifyPassword"), "text": account.password})
                 if page.get("box", True) and not page.get("checked"):
                     await act("browser_click", {"selector": _control("createAccountCheckbox")})
-                await act("browser_click", {"selector": _control("createAccountSubmitButton")})
+                await press("createAccountSubmitButton")
                 created = sent_create = True
         elif stage == "verify":
             if len(tried) >= MOST_CODES or account.read_code is None:
@@ -223,7 +239,7 @@ async def workday(session: Any, account: Account, page: dict[str, Any] | None = 
                 return stop(NO_CODE, f"Workday asked to verify {account.email} with a code, and none came to the mailbox.")
             tried.add(code)
             await act("browser_type", {"selector": _control("verificationCode"), "text": code})
-            await act("browser_click", {"selector": _control("verifyButton")})
+            await press("verifyButton")
         else:
             # A page of its own: the model goes on from it, told nothing of what was done (the account, if any, is kept).
             return SignIn(False, made, steps=steps, summary=f"the way in stopped at a page it does not know: {page.get('url', '')}")

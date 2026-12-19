@@ -28,8 +28,10 @@ class FakeWorkday:
 
     def __init__(
         self, accounts: dict[str, str] | None = None, code: str = "424242", stage: str = "start", verify: bool = True, box: bool = True,
-        after_create: str = "", blank: int = 0,
+        after_create: str = "", blank: int = 0, covered: tuple[str, ...] = (),
     ) -> None:
+        # `covered`: the buttons a clear layer lies over, so the browser's click on them is refused.
+        self.covered = covered
         # `box`: whether the Create Account form has a terms box; `after_create`: where a made account goes when it is not to
         # a code (the form itself, or the sign-in page); `blank`: how many reads a page is blank for, after each click.
         self.box, self.after_create, self.blank, self.blank_left = box, after_create, blank, 0
@@ -42,6 +44,9 @@ class FakeWorkday:
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> SimpleNamespace:
         self.calls.append((name, arguments))
+        if name == "browser_evaluate" and "el.click()" in arguments["expression"]:
+            self.click(arguments["expression"].split('"')[1])
+            return _result("true")
         if name == "browser_evaluate":
             if self.blank_left:
                 self.blank_left -= 1
@@ -52,6 +57,8 @@ class FakeWorkday:
             return _result("typed")
         if name == "browser_click":
             control = arguments["selector"].split('"')[1]
+            if control in self.covered:
+                return _result("element intercepts pointer events: <div data-automation-id=click_filter>", error=True)
             if control == "createAccountCheckbox" and not self.box:
                 return _result("No element matches the selector", error=True)
             self.click(control)
@@ -152,6 +159,14 @@ def test_a_new_account_goes_on_to_the_form_by_itself_and_nothing_more_is_clicked
     assert done == SignIn(True, made_account=True, steps=done.steps)
     clicks = [arguments["selector"] for name, arguments in page.calls if name == "browser_click"]
     assert clicks == ['[data-automation-id="applyManually"]', '[data-automation-id="SignInWithEmailButton"]', '[data-automation-id="createAccountLink"]', '[data-automation-id="createAccountSubmitButton"]']
+
+
+def test_a_button_under_a_clear_layer_is_pressed_by_the_pages_script() -> None:
+    # As on Motorola Solutions' site: the browser's click on Create Account landed on Workday's click_filter layer, the page
+    # never moved, and the account was not made, with no reason shown.
+    page = FakeWorkday(box=False, after_create="form", covered=("createAccountSubmitButton",))
+    done = run(page, Account(EMAIL, PASSWORD, known=False))
+    assert done == SignIn(True, made_account=True, steps=done.steps) and page.accounts == {EMAIL: PASSWORD}
 
 
 def test_a_new_account_sent_to_the_sign_in_page_is_signed_in_to_and_kept() -> None:
