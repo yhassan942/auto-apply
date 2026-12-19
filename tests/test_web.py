@@ -239,6 +239,21 @@ def test_questions_are_answered_from_the_page(web) -> None:
     assert "Before applying" not in client.get("/").text
 
 
+def test_saving_the_questions_at_the_end_of_setup_starts_the_first_search(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(runner_module, "browser_blockers", lambda profile=None: [])
+    runner = Runner(tmp_path, FakeSession)
+    with TestClient(make_app(tmp_path, runner), base_url="http://localhost") as client:
+        assert 'href="/questions?setup=1"' in client.get("/welcome?step=questions").text
+        assert "Save and find my jobs" in client.get("/questions?setup=1").text
+        answer = client.post("/questions", data={"setup": "1", "q:salary_expectation": "70000"}, headers=LOCAL, follow_redirects=False)
+        assert answer.status_code == 303 and answer.headers["location"] == "/"
+        settle(client, lambda state: not state["running"])
+        assert runner.session.store.answers()["salary_expectation"] == "70000"
+        assert "4 more jobs scored." in str(client.get("/progress").json())
+        # Saved from the Questions page itself: the page again, no search.
+        assert "1 answer saved." in client.post("/questions", data={"q:gpa": "3.5"}, headers=LOCAL).text
+
+
 def test_another_site_cannot_change_settings_or_answers(web) -> None:
     client, _, _ = web
     evil = {"origin": "https://evil.example"}

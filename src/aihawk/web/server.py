@@ -199,14 +199,22 @@ def make_app(home: Path, runner: Runner | None = None) -> Starlette:
             "questions.html", here="questions", common=settings_page.question_rows(answers), others=settings_page.other_answers(answers),
             asked=[(question, [f"{item.job.company}: {item.job.title}" for item in jobs]) for question, jobs in waiting.items()],
             sponsorship=answers.get(settings_page.NEEDS_SPONSORSHIP, ""), work_country=settings_page.work_country(answers),
-            ready=len(store.ready_to_retry()), changed=changed, busy=runner.running(),
+            ready=len(store.ready_to_retry()), changed=changed, busy=runner.running(), setup=request.query_params.get("setup") == "1",
         )
 
-    async def change_questions(request: Request) -> HTMLResponse:
+    async def change_questions(request: Request) -> HTMLResponse | RedirectResponse:
         form = await request.form()
         asked = list(runner.session.store.questions_for_person())
-        changed = settings_page.save_answers(runner.session.store, {key: str(value) for key, value in form.items()}, asked)
-        return await show_questions(request, changed)
+        changed = settings_page.save_answers(runner.session.store, {key: str(value) for key, value in form.items() if key != "setup"}, asked)
+        if form.get("setup") != "1":
+            return await show_questions(request, changed)
+        # The last step of first-run setup: on to the jobs, and the first search started when there are none yet.
+        if not runner.session.store.all():
+            try:
+                runner.find()
+            except Busy:
+                pass
+        return RedirectResponse("/", status_code=303)
 
     async def retry(request: Request) -> RedirectResponse:
         try:

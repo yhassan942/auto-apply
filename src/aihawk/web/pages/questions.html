@@ -13,6 +13,7 @@
 {% endif %}
 
 <form method="post" action="/questions" class="settings">
+  {% if setup %}<input type="hidden" name="setup" value="1">{% endif %}
   {% if asked %}
   <fieldset>
     <legend>Asked by forms that stopped</legend>
@@ -81,6 +82,6 @@
       </div>
     </div>
   </fieldset>
-  <button type="submit" class="primary">Save answers</button>
+  <button type="submit" class="primary">{{ "Save and find my jobs" if setup else "Save answers" }}</button>
 </form>
 {% endblock %}
