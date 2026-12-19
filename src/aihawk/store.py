@@ -362,7 +362,9 @@ class Store:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._key_file = path.with_name("secret.key")
-        self._db = sqlite3.connect(path)
+        # The web app reads the store from its worker threads, not only the one that opened it. Python's SQLite is built
+        # serialized (sqlite3.threadsafety 3), so one connection shared between threads is safe.
+        self._db = sqlite3.connect(path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._db.execute(SCHEMA)
         self._db.execute(ANSWERS_SCHEMA)
