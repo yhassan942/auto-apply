@@ -70,6 +70,8 @@ MAILBOX_SIGNED_OUT_WORDS = "The mailbox is not signed in."
 
 # Words in Workday's error that say there is no account for the email, or that one exists already.
 NO_ACCOUNT = re.compile(r"does not exist|no account|not registered|create an account", re.IGNORECASE)
+# A sign-in Workday refuses until the address is verified by the link it mailed (Accenture's, 2026-12-19): the password was right.
+UNVERIFIED = re.compile(r"verify your (account|email)|not (been )?verified|request a verification email", re.IGNORECASE)
 EXISTS = re.compile(r"already exists|already registered|already in use|sign in instead", re.IGNORECASE)
 
 # Reads the code a site mailed: the vendor whose mail it is, and the codes already tried; "" when none came. With link=True it
@@ -142,10 +144,19 @@ def _control(name: str) -> str:
     return f'[data-automation-id="{name}"]'
 
 
-def _script_click(name: str) -> str:
-    """A click by the page's own script: on many Workday sites a clear layer (click_filter) lies over a button, so the browser's
-    click lands on that layer and is refused, and the page never moves."""
-    return f"(() => {{ const el = document.querySelector('{_control(name)}'); if (!el) return false; el.click(); return true; }})()"
+def _covering(name: str) -> str:
+    """The clear layer Workday lays over some buttons (Create Account, Sign In): a click_filter beside the button, which holds
+    the click, while the button under it is hidden from the page (aria-hidden). Seen on Accenture's site on 2026-12-19."""
+    return f'div:has(> {_control(name)}) > {_control("click_filter")}'
+
+
+def _has_cover(name: str) -> str:
+    return f"!!document.querySelector('{_covering(name)}')"
+
+
+def _script_click(selector: str) -> str:
+    """A click by the page's own script, when the browser's click is refused."""
+    return f"(() => {{ const el = document.querySelector('{selector}'); if (!el) return false; el.click(); return true; }})()"
 
 
 async def is_workday(session: Any, vendor: str) -> dict[str, Any] | None:
@@ -163,6 +174,8 @@ async def workday(session: Any, account: Account, page: dict[str, Any] | None = 
     page = page or await _page(session)
     want_create = not account.known
     signed, created, made = False, False, False
+    # Set once the link Workday mailed was opened: followed at most once per form.
+    linked = False
     # Set when the create form was just sent: the next page says whether the account was made.
     sent_create = False
     tried: set[str] = set()
@@ -173,12 +186,17 @@ async def workday(session: Any, account: Account, page: dict[str, Any] | None = 
         steps += 1
         return not getattr(await session.call_tool(name, arguments), "isError", True)
 
+    async def evaluate(expression: str) -> str:
+        result = await session.call_tool("browser_evaluate", {"expression": expression})
+        return "".join(getattr(part, "text", "") for part in getattr(result, "content", []) or [])
+
     async def press(control: str) -> bool:
-        """A button clicked: by the browser, else by the page's script when the browser's click was refused."""
-        if await act("browser_click", {"selector": _control(control)}):
+        """A button clicked: its clear layer when Workday lays one over it (the button itself is hidden then and takes no
+        click), else the button; by the page's script when the browser's click was refused."""
+        selector = _covering(control) if "true" in await evaluate(_has_cover(control)) else _control(control)
+        if await act("browser_click", {"selector": selector}):
             return True
-        result = await session.call_tool("browser_evaluate", {"expression": _script_click(control)})
-        return "true" in "".join(getattr(part, "text", "") for part in getattr(result, "content", []) or [])
+        return "true" in await evaluate(_script_click(selector))
 
     def stop(reason: str, summary: str) -> SignIn:
         return SignIn(False, made, reason, summary, steps)
@@ -197,6 +215,25 @@ async def workday(session: Any, account: Account, page: dict[str, Any] | None = 
             await press("applyManually")
         elif stage == "options":
             await press("SignInWithEmailButton")
+        elif stage == "email" and signed and UNVERIFIED.search(errors) and not linked:
+            # The account is there and the password right, but Workday wants the address verified by the link it mailed:
+            # the link is read in the mailbox, opened in this browser, and the sign-in done again on the form's page.
+            linked = True
+            if account.read_code is None:
+                return stop(NO_CODE, f"Workday asked to verify {account.email} by a link it mailed, and no mailbox is set up to read it.")
+            try:
+                link = await account.read_code("workday", set(), link=True, host=urlsplit(page.get("url", "")).hostname or "")
+            except MailboxSignedOut:
+                return stop(MAILBOX_SIGNED_OUT, MAILBOX_SIGNED_OUT_WORDS)
+            if not link:
+                return stop(NO_CODE, f"Workday asked to verify {account.email} by a link, and none came to the mailbox.")
+            back = page.get("url", "")
+            await act("browser_navigate", {"url": link})
+            await asyncio.sleep(3)
+            await act("browser_navigate", {"url": back})
+            signed = False
+            page = await _first(session, FIRST_WAIT_S)
+            continue
         elif stage == "email":
             if signed and NO_ACCOUNT.search(errors) and not created:
                 want_create = True

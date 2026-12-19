@@ -742,6 +742,10 @@ class Session:
         host = site_of(job.apply_url)
         account = self.store.account(host)
         email, provider = self.mail()
+        # Never asked (the web app's setup does not ask it): the mailbox the address names, so a gmail.com address has its codes
+        # read in Gmail. A choice of "later" stays later.
+        if not provider:
+            provider = mail_provider(email)
         signing = self._account(answers, account, provider)
         # With a mailbox the code reads itself, the model is never sent there, and the mailbox's instructions are left out.
         everywhere = _mailboxes(always_plugins(self.plugins), provider, email)

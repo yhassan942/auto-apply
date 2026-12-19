@@ -149,6 +149,19 @@ class FakeSession:
         save_setting(self.config, name, value)
         self.config = load_config(self.home)
 
+    def mail(self) -> tuple[str, str]:
+        answers = self.store.answers()
+        return answers.get("email", ""), answers.get("mail_provider", "")
+
+    def set_mail(self, email: str, provider: str) -> None:
+        self.store.set_answer("email", email)
+        self.store.set_answer("mail_provider", provider)
+
+    async def sign_in_mail(self, provider: str, wait) -> bool:
+        self.mailbox_opened = provider
+        await wait()
+        return True
+
     def close(self) -> None:
         self.store.close()
 
@@ -212,6 +225,27 @@ def test_finding_more_jobs(web) -> None:
     client.post("/find", headers=LOCAL)
     log = settle(client, lambda state: not state["running"] and state["log"][-1].endswith("scored."))["log"]
     assert "Checking for new jobs." in log and "No new jobs match your search." in log
+
+
+def test_the_mailbox_is_signed_in_to_from_the_page(web) -> None:
+    client, runner, _ = web
+    runner.session.store.set_answer("email", "jane@gmail.com")
+    assert "Sign in to your email" in client.get("/").text
+    client.post("/mail", headers=LOCAL)
+    state = settle(client, lambda state: state["running"] == "mail")
+    assert any("The browser opened Gmail. Sign in as jane@gmail.com" in line for line in state["log"])
+    # Open until the person says they signed in: then checked, and kept as the mailbox codes are read in.
+    client.post("/mail/done", headers=LOCAL)
+    state = settle(client, lambda state: not state["running"])
+    assert any(line.startswith("Signed in to Gmail") for line in state["log"])
+    assert runner.session.mailbox_opened == "gmail" and runner.session.mail() == ("jane@gmail.com", "gmail")
+
+
+def test_an_address_that_is_no_known_mailbox_is_said_so(web) -> None:
+    client, runner, _ = web
+    runner.session.store.set_answer("email", "jane@acme.com")
+    client.post("/mail", headers=LOCAL)
+    assert any("neither" in line for line in client.get("/progress").json()["log"]) and not client.get("/progress").json()["running"]
 
 
 def test_another_site_cannot_press_the_buttons(web) -> None:

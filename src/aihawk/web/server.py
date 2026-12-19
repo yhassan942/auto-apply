@@ -168,6 +168,17 @@ def make_app(home: Path, runner: Runner | None = None) -> Starlette:
         runner.stop()
         return back(request)
 
+    async def mail(request: Request) -> RedirectResponse:
+        try:
+            runner.sign_in_mail()
+        except Busy:
+            pass
+        return back(request)
+
+    async def mail_done(request: Request) -> RedirectResponse:
+        runner.mail_done()
+        return back(request)
+
     async def find(request: Request) -> RedirectResponse:
         try:
             runner.find()
@@ -284,6 +295,8 @@ def make_app(home: Path, runner: Runner | None = None) -> Starlette:
             Route("/autopilot", autopilot, methods=["POST"]),
             Route("/stop", stop, methods=["POST"]),
             Route("/find", find, methods=["POST"]),
+            Route("/mail", mail, methods=["POST"]),
+            Route("/mail/done", mail_done, methods=["POST"]),
             Route("/progress", progress),
             Route("/dashboard", show_dashboard),
             Route("/settings", show_settings, methods=["GET"]),

@@ -37,7 +37,9 @@
       if (state.not_sent) counts.push(`${state.not_sent} not sent`);
       if (running && state.total) counts.unshift(`${state.number} of ${state.total} started`);
       $("run-counts").textContent = counts.join(" · ");
-      for (const id of ["apply", "autopilot", "find"]) $(id).disabled = running;
+      for (const id of ["apply", "autopilot", "find", "mail"]) $(id).disabled = running;
+      $("mail-form").hidden = running && state.running === "mail";
+      $("mail-done-form").hidden = !(running && state.running === "mail");
       $("autopilot-form").hidden = running && state.running === "autopilot";
       $("stop-form").hidden = !(running && state.running === "autopilot");
       $("stop").disabled = state.stopping;

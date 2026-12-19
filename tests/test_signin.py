@@ -28,10 +28,12 @@ class FakeWorkday:
 
     def __init__(
         self, accounts: dict[str, str] | None = None, code: str = "424242", stage: str = "start", verify: bool = True, box: bool = True,
-        after_create: str = "", blank: int = 0, covered: tuple[str, ...] = (),
+        after_create: str = "", blank: int = 0, covered: tuple[str, ...] = (), by_link: bool = False,
     ) -> None:
-        # `covered`: the buttons a clear layer lies over, so the browser's click on them is refused.
-        self.covered = covered
+        # `covered`: the buttons Workday lays a clear layer (click_filter) over, which alone takes the click; `by_link`: a new
+        # account is verified by a link mailed to it, and refused at sign-in until then.
+        self.covered, self.by_link = covered, by_link
+        self.unverified: set[str] = set()
         # `box`: whether the Create Account form has a terms box; `after_create`: where a made account goes when it is not to
         # a code (the form itself, or the sign-in page); `blank`: how many reads a page is blank for, after each click.
         self.box, self.after_create, self.blank, self.blank_left = box, after_create, blank, 0
@@ -44,9 +46,18 @@ class FakeWorkday:
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> SimpleNamespace:
         self.calls.append((name, arguments))
+        if name == "browser_evaluate" and "!!document.querySelector" in arguments["expression"]:
+            return _result("true" if arguments["expression"].split('"')[1] in self.covered else "false")
         if name == "browser_evaluate" and "el.click()" in arguments["expression"]:
-            self.click(arguments["expression"].split('"')[1])
+            control = arguments["expression"].split('"')[1]
+            if control in self.covered and "click_filter" not in arguments["expression"]:
+                return _result("true")  # The hidden button takes the script's click and does nothing.
+            self.click(control)
             return _result("true")
+        if name == "browser_navigate":
+            if arguments["url"] == VERIFY_LINK:
+                self.unverified.clear()
+            return _result("navigated")
         if name == "browser_evaluate":
             if self.blank_left:
                 self.blank_left -= 1
@@ -57,7 +68,7 @@ class FakeWorkday:
             return _result("typed")
         if name == "browser_click":
             control = arguments["selector"].split('"')[1]
-            if control in self.covered:
+            if control in self.covered and "click_filter" not in arguments["selector"]:
                 return _result("element intercepts pointer events: <div data-automation-id=click_filter>", error=True)
             if control == "createAccountCheckbox" and not self.box:
                 return _result("No element matches the selector", error=True)
@@ -94,6 +105,8 @@ class FakeWorkday:
                 self.go("email", "The account does not exist. Create an account to continue.")
             elif self.accounts[email] != self.fields.get("password"):
                 self.go("email", "Invalid email address or password.")
+            elif email in self.unverified:
+                self.go("email", "Verify your account before you sign in or request a verification email.")
             else:
                 self.signed_in(email)
         elif control == "createAccountSubmitButton":
@@ -104,6 +117,8 @@ class FakeWorkday:
             else:
                 self.accounts[email] = self.fields["password"]
                 self.email = email
+                if self.by_link:
+                    self.unverified.add(email)
                 if self.after_create:
                     self.verified.add(email)
                     self.go(self.after_create)
@@ -115,6 +130,9 @@ class FakeWorkday:
                 self.go("form")
             else:
                 self.go("verify", "The verification code is not valid.")
+
+
+VERIFY_LINK = "https://acme.myworkday.com/verify?token=1"
 
 
 def run(page: FakeWorkday, account: Account) -> SignIn:
@@ -161,12 +179,35 @@ def test_a_new_account_goes_on_to_the_form_by_itself_and_nothing_more_is_clicked
     assert clicks == ['[data-automation-id="applyManually"]', '[data-automation-id="SignInWithEmailButton"]', '[data-automation-id="createAccountLink"]', '[data-automation-id="createAccountSubmitButton"]']
 
 
-def test_a_button_under_a_clear_layer_is_pressed_by_the_pages_script() -> None:
-    # As on Motorola Solutions' site: the browser's click on Create Account landed on Workday's click_filter layer, the page
-    # never moved, and the account was not made, with no reason shown.
-    page = FakeWorkday(box=False, after_create="form", covered=("createAccountSubmitButton",))
+def test_a_button_under_a_clear_layer_is_pressed_on_the_layer() -> None:
+    # As on Accenture's site: Create Account and Sign In are hidden buttons under Workday's click_filter layer, which alone
+    # takes the click. Pressing the button left the fields filled and the page where it was.
+    page = FakeWorkday(box=False, after_create="options", covered=("createAccountSubmitButton", "signInSubmitButton"))
     done = run(page, Account(EMAIL, PASSWORD, known=False))
     assert done == SignIn(True, made_account=True, steps=done.steps) and page.accounts == {EMAIL: PASSWORD}
+
+
+def test_an_address_verified_by_a_mailed_link_is_verified_and_signed_in_to_again() -> None:
+    # As on Accenture's site: the account is made, then the sign-in is refused until the link Workday mailed is opened.
+    page = FakeWorkday(box=False, after_create="options", by_link=True)
+    asked: list[tuple[str, bool]] = []
+
+    async def read(vendor: str, tried: set[str], link: bool = False, host: str = "") -> str:
+        asked.append((vendor, link))
+        return VERIFY_LINK if link else ""
+
+    done = run(page, Account(EMAIL, PASSWORD, known=False, read_code=read))
+    assert done == SignIn(True, made_account=True, steps=done.steps) and asked == [("workday", True)]
+    # The password went in to make the account, then to sign in once each side of the link: right every time, never a guess.
+    assert [arguments["text"] for name, arguments in page.calls if name == "browser_type" and '"password"' in arguments["selector"]] == [PASSWORD] * 3
+
+
+def test_no_link_in_the_mailbox_leaves_it_for_the_person() -> None:
+    async def none(vendor: str, tried: set[str], link: bool = False, host: str = "") -> str:
+        return ""
+
+    done = run(FakeWorkday(box=False, after_create="options", by_link=True), Account(EMAIL, PASSWORD, known=False, read_code=none))
+    assert not done.reached and done.made_account and "by a link, and none came" in done.summary
 
 
 def test_a_new_account_sent_to_the_sign_in_page_is_signed_in_to_and_kept() -> None:

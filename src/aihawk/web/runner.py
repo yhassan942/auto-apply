@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from aihawk.apply import Outcome
+from aihawk.apply import MAILBOXES, Outcome, mail_provider
 from aihawk.config import dry_run
 from aihawk.readiness import browser_blockers
 from aihawk.store import SUBMITTED, Stored
@@ -26,8 +26,9 @@ LOG_LINES = 200
 NEEDS_SPONSORSHIP = "needs_sponsorship"
 COMMON_ASKED = "_asked_common_questions"
 
-APPLYING, AUTOPILOT, FINDING = "applying", "autopilot", "finding"
-WHAT = {APPLYING: "Applying", AUTOPILOT: "Autopilot", FINDING: "Finding more jobs"}
+APPLYING, AUTOPILOT, FINDING, MAIL = "applying", "autopilot", "finding", "mail"
+WHAT = {APPLYING: "Applying", AUTOPILOT: "Autopilot", FINDING: "Finding more jobs", MAIL: "Signing in to your email"}
+MAIL_NAMES = {"gmail": "Gmail", "outlook": "Outlook"}
 
 
 class Busy(Exception):
@@ -74,6 +75,8 @@ class Runner:
         self._session: Any = None
         self.progress = Progress()
         self._task: asyncio.Task[None] | None = None
+        # Set when the person says they signed in to their mailbox in the browser it opened (mail_done).
+        self._mail_done: asyncio.Event | None = None
 
     @property
     def session(self) -> Any:
@@ -219,6 +222,38 @@ class Runner:
             self.say(f"{found} job{'' if found == 1 else 's'} scored." if found else "No new jobs to score.")
 
         self._start(FINDING, work)
+
+    def sign_in_mail(self) -> bool:
+        """The person's mailbox opened in AIHawk's browser for them to sign in once, so the codes and links sites mail are read
+        there by AIHawk itself. Open until they say they are done (mail_done). Whether it opened: an address that is neither
+        Gmail nor Outlook is said so."""
+        session = self.session
+        email, chosen = session.mail()
+        provider = chosen if chosen in MAILBOXES else mail_provider(email)
+        if provider not in MAILBOXES:
+            self.say(f"AIHawk reads codes in Gmail or Outlook, and {email or 'your address'} is neither: a form that mails one stops for you.")
+            return False
+        if self._blocked():
+            return False
+        name = MAIL_NAMES[provider]
+        self._mail_done = done = asyncio.Event()
+
+        async def work() -> None:
+            self.say(f"The browser opened {name}. Sign in as {email}, then press \"I've signed in\" on this page.")
+            reached = await session.sign_in_mail(provider, done.wait)
+            if reached:
+                session.set_mail(email, provider)
+                self.say(f"Signed in to {name}: codes and links that sites mail are read there from now on.")
+            else:
+                self.say(f"{name} still showed its sign-in page. Press \"Sign in to your email\" to try again.")
+
+        self._start(MAIL, work)
+        return True
+
+    def mail_done(self) -> None:
+        """The person signed in to their mailbox: the browser it opened in is closed and the inbox checked."""
+        if self._mail_done is not None:
+            self._mail_done.set()
 
     # What the session tells.
 
