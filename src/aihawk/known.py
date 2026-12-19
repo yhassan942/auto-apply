@@ -4,7 +4,9 @@ A form's fields are read by code (quickfill.py). Before the model is asked anyth
 
 - Standard fields (name, email, phone, links, location, current company, work authorization, sponsorship, the voluntary
   self-identification questions, how they heard of the job, the CV upload, a required consent box) are answered by rule from
-  the answers and the CV. A question that rests on a condition ("given that we sponsor your visa...") is never matched: it
+  the answers and the CV. So are the common questions the person answered up front (questions.py: salary, start date, notice,
+  relocation, travel, degree, school, graduation, GPA, years of experience, age, background check, drug test), matched by what
+  they ask, not by one wording (MEANINGS). A question that rests on a condition ("given that we sponsor your visa...") is never matched: it
   goes to the model, which answers it from the rules.
 - Any other question the model answered on a form that was then sent is kept (store.learned) and reused when the same or a
   near-identical question comes again. A question written for one company ("why do you want to work at Acme?") is never
@@ -68,6 +70,59 @@ PLACE_IN_QUESTION = {
 }
 
 LISTS = ("select", "radio", "choice", "checkboxes")
+
+# A question that asks for a yes or a no ("Do you have a degree?"): never answered with a value such as the degree itself.
+YES_NO = re.compile(r"^(do|does|did|are|is|have|has|will|would|can|could)\b")
+
+
+@dataclass(frozen=True)
+class Meaning:
+    """One of the common questions (questions.py) in any of the wordings forms give it: the answers that say it, the words
+    that ask it, the words that make it another question, and whether its answer is a yes or a no."""
+
+    names: tuple[str, ...]
+    asks: re.Pattern[str]
+    not_this: re.Pattern[str] | None = None
+    yes_no: bool = False
+
+
+# Matched on the label as words() gives it. A label that fits none goes on to the earlier answers and then to the model.
+MEANINGS: tuple[Meaning, ...] = (
+    Meaning(
+        ("salary_expectation", "salary", "desired_salary"),
+        re.compile(r"\b(salary|compensation|pay|wage)\b"),
+        # Another salary than the one wanted, or one paid by the hour: the person gave a yearly figure.
+        re.compile(r"\b(current|currently|present|previous|last|past|prior|hour|hourly|bonus|equity|history)\b|\bpay ?(stub|period|transparency)\b"),
+    ),
+    Meaning(
+        ("earliest_start_date", "start_date"),
+        re.compile(r"\b(start date|earliest start|soonest start|date available|available start|available to start|availability to start|when (can|could|would) you (start|begin|join)|how soon)\b"),
+    ),
+    Meaning(("notice_period",), re.compile(r"\bnotice( period)?\b"), re.compile(r"\b(privacy|applicant|eeo|policy|disclosure)\b")),
+    Meaning(("willing_to_relocate",), re.compile(r"\brelocat"), re.compile(r"\b(assistance|package|bonus|expenses?)\b"), yes_no=True),
+    Meaning(("willing_to_travel",), re.compile(r"\btravel"), re.compile(r"\b(expenses?|reimburse|time to)\b"), yes_no=True),
+    Meaning(("work_arrangement",), re.compile(r"\b(work|working|workplace|location) (arrangement|preference|setting|model|type|style)\b|\bremote or (hybrid|on ?site)\b")),
+    Meaning(
+        ("highest_degree",),
+        re.compile(r"\b(highest|level of) (degree|education)\b|\bdegree (obtained|earned|type|level)\b|^(degree|education( level)?)$"),
+    ),
+    Meaning(
+        ("school",),
+        re.compile(r"\b(school|university|college|institution)( name| attended)?$|\bwhere did you (study|go to school)\b|\bname of (your )?(school|university|college|institution)\b"),
+        re.compile(r"\bhigh school\b"),
+    ),
+    Meaning(("graduation_date",), re.compile(r"\b(graduation|grad) (date|year)\b|\bwhen did you( or will you)? graduate\b|\b(expected|anticipated) graduation\b")),
+    Meaning(("gpa",), re.compile(r"\b(gpa|grade point average|cumulative grade)\b"), re.compile(r"\b(minimum|scale)\b")),
+    Meaning(
+        ("years_of_experience",),
+        re.compile(r"\byears of (professional |relevant |work |industry |total |full time )?(work )?experience\b|\bhow (many|much) years\b.*\bexperience\b"),
+        # Experience with one skill or tool is not the whole of a career: the model answers that from the CV.
+        re.compile(r"\bexperience\b.*\b(with|in|using|doing|as|on)\b|\b(with|in|using)\b.*\bexperience\b"),
+    ),
+    Meaning(("over_18",), re.compile(r"\b(18|eighteen)( years)?( of age| or older| years or older|\+)|\blegal (working )?age\b|\bat least 18\b"), yes_no=True),
+    Meaning(("background_check",), re.compile(r"\bbackground (check|screen|screening|investigation)\b"), yes_no=True),
+    Meaning(("drug_test",), re.compile(r"\bdrug (test|testing|screen|screening)\b"), yes_no=True),
+)
 
 
 class Memory(Protocol):
@@ -253,6 +308,8 @@ class Known:
             return next((found for wanted in ("mobile", "cell") if (found := pick(options, wanted))), None)
         if kind not in ("text", "textarea", "choice", "select", "radio"):
             return None
+        if found := self.common(label, answer):
+            return found
         full, first, last = self._name()
         if re.search(r"\b(company|school|university|employer|reference|manager|referr|emergency|recruiter|parent|spouse|user ?name)\b", label):
             if re.search(r"\b(current|most recent|present) (company|employer)\b", label) or label in ("company", "current company"):
@@ -276,8 +333,17 @@ class Known:
             return answer(self._answer("website", "portfolio"))
         if re.fullmatch(r"(current |your )?(location|city|city and state|city state)|where are you (currently )?(located|based)|current location.*|location city", label):
             return answer(self._answer("location", "city"))
-        if re.fullmatch(r"(desired |expected )?(salary|compensation)( expectations?)?|salary expectations?|desired pay", label):
-            return answer(self._answer("salary", "salary_expectation", "desired_salary"))
+        return None
+
+    def common(self, label: str, answer: Any) -> str | None:
+        """The person's answer to one of the common questions, however the form words it ("yearly compensation expectation"
+        is the salary question); None when the label asks none of them or the person has not answered it."""
+        for meaning in MEANINGS:
+            if not meaning.asks.search(label) or (meaning.not_this and meaning.not_this.search(label)):
+                continue
+            if YES_NO.search(label) and not meaning.yes_no:
+                return None
+            return answer(self._answer(*meaning.names))
         return None
 
     def _work_rights(self, label: str, answer: Any) -> str | None:

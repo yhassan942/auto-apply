@@ -132,3 +132,63 @@ def test_the_store_keeps_a_forms_answers_only_once_it_was_sent(tmp_path: Path) -
     assert store.learned() == [newer]
     assert store.forget_learned() == 1 and store.learned() == []
     store.close()
+
+
+COMMON = ANSWERS + (
+    "\nsalary_expectation: 70000-85000 USD\nearliest_start_date: 2 weeks after an offer\nnotice_period: None\nwilling_to_relocate: Yes"
+    "\nwilling_to_travel: Occasionally\nhighest_degree: Bachelor of Science in Computer Science\nschool: Rutgers University"
+    "\ngraduation_date: May 2026\ngpa: 3.6\nyears_of_experience: Less than 1\nover_18: Yes\nbackground_check: Yes\ndrug_test: Yes"
+)
+
+
+def test_a_common_question_is_answered_however_the_form_words_it() -> None:
+    k = known(COMMON)
+    for label, expected in (
+        ("What is your yearly compensation expectation?", "70000-85000 USD"),
+        ("Desired salary", "70000-85000 USD"),
+        ("Salary requirements (annual)", "70000-85000 USD"),
+        ("What are your pay expectations for this role?", "70000-85000 USD"),
+        ("When can you start?", "2 weeks after an offer"),
+        ("Earliest start date", "2 weeks after an offer"),
+        ("How soon could you join us?", "2 weeks after an offer"),
+        ("What is your notice period?", "None"),
+        ("Are you willing to relocate?", "Yes"),
+        ("Are you open to travel up to 25%?", "Occasionally"),
+        ("Highest level of education completed", "Bachelor of Science in Computer Science"),
+        ("University attended", "Rutgers University"),
+        ("School name", "Rutgers University"),
+        ("Expected graduation date", "May 2026"),
+        ("Cumulative GPA", "3.6"),
+        ("How many years of professional experience do you have?", "Less than 1"),
+        ("Are you at least 18 years of age?", "Yes"),
+        ("Will you consent to a background check?", "Yes"),
+        ("Are you willing to take a drug test?", "Yes"),
+    ):
+        assert k.standard(field(label)) == expected, label
+
+
+def test_a_common_answer_is_fitted_to_the_options_or_left_to_the_model() -> None:
+    k = known(COMMON)
+    assert k.standard(field("Would you be willing to relocate?", "radio", ["Yes", "No"])) == "Yes"
+    assert k.standard(field("Are you 18 or older?", "select", ["Yes, I am", "No, I am not"])) == "Yes, I am"
+    # No option says the person's answer: the model chooses, with the answer beside it.
+    assert k.standard(field("Expected salary range", "select", ["Under $50k", "$50k-$100k", "Over $100k"])) is None
+
+
+def test_a_question_that_only_looks_like_a_common_one_is_not_answered_with_it() -> None:
+    k = known(COMMON)
+    for label in (
+        "Current salary",
+        "What is your hourly rate expectation?",
+        "Do you have a bachelor's degree?",
+        "Years of experience with Python",
+        "How many years of experience do you have in React?",
+        "High school name",
+        "Do you require relocation assistance?",
+        "I have read the applicant privacy notice",
+        "Given that the role pays 60000, would you still apply?",
+        "Minimum GPA required",
+    ):
+        assert k.standard(field(label)) is None, label
+    # Nothing answered: the model is asked, as before.
+    assert known().standard(field("What is your yearly compensation expectation?")) is None
