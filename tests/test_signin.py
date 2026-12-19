@@ -192,18 +192,22 @@ def test_an_address_verified_by_a_mailed_link_is_verified_and_signed_in_to_again
     page = FakeWorkday(box=False, after_create="options", by_link=True)
     asked: list[tuple[str, bool]] = []
 
-    async def read(vendor: str, tried: set[str], link: bool = False, host: str = "") -> str:
+    async def read(vendor: str, tried: set[str], link: bool = False, host: str = "", open_link: bool = False) -> str:
         asked.append((vendor, link))
+        if open_link:
+            page.unverified.clear()  # Opened in the mailbox's browser: Workday takes the address as verified.
         return VERIFY_LINK if link else ""
 
     done = run(page, Account(EMAIL, PASSWORD, known=False, read_code=read))
     assert done == SignIn(True, made_account=True, steps=done.steps) and asked == [("workday", True)]
+    # The form's page is never left for the link: leaving it asks the person to confirm, and stops there.
+    assert not any(name == "browser_navigate" for name, _ in page.calls)
     # The password went in to make the account, then to sign in once each side of the link: right every time, never a guess.
     assert [arguments["text"] for name, arguments in page.calls if name == "browser_type" and '"password"' in arguments["selector"]] == [PASSWORD] * 3
 
 
 def test_no_link_in_the_mailbox_leaves_it_for_the_person() -> None:
-    async def none(vendor: str, tried: set[str], link: bool = False, host: str = "") -> str:
+    async def none(vendor: str, tried: set[str], link: bool = False, host: str = "", open_link: bool = False) -> str:
         return ""
 
     done = run(FakeWorkday(box=False, after_create="options", by_link=True), Account(EMAIL, PASSWORD, known=False, read_code=none))
@@ -353,3 +357,31 @@ def test_a_refused_sign_in_ends_the_application_with_no_model_call(tmp_path: Pat
         sign_in=Account(EMAIL, PASSWORD, known=True),
     ))
     assert (outcome.status, outcome.reason) == ("blocked", LOGIN) and model.requests == []
+
+
+def test_the_newest_message_is_opened_by_a_real_click_and_by_script_when_that_is_refused() -> None:
+    from aihawk.signin import _open_first
+
+    def text_of(result: Any) -> str:
+        return "".join(part.text for part in result.content)
+
+    class Gmail:
+        def __init__(self, refuse_click: bool) -> None:
+            self.refuse_click, self.open, self.calls = refuse_click, False, []
+
+        async def call_tool(self, name: str, arguments: dict[str, Any]) -> SimpleNamespace:
+            self.calls.append(name)
+            if name == "browser_click":
+                self.open = not self.refuse_click
+                return _result("clicked", error=self.refuse_click)
+            if "row.click()" in arguments.get("expression", ""):
+                self.open = True
+                return _result("true")
+            return _result("true" if self.open else "false")
+
+    for refuse in (False, True):
+        gmail = Gmail(refuse)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr("aihawk.signin.asyncio.sleep", lambda seconds, pause=asyncio.sleep: pause(0))
+            assert asyncio.run(_open_first(gmail, "gmail", text_of))
+        assert gmail.calls[0] == "browser_click" and (("browser_evaluate" in gmail.calls[1:2]) if refuse else True)

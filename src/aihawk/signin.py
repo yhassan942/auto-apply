@@ -217,22 +217,18 @@ async def workday(session: Any, account: Account, page: dict[str, Any] | None = 
             await press("SignInWithEmailButton")
         elif stage == "email" and signed and UNVERIFIED.search(errors) and not linked:
             # The account is there and the password right, but Workday wants the address verified by the link it mailed:
-            # the link is read in the mailbox, opened in this browser, and the sign-in done again on the form's page.
+            # the link is read and opened in the mailbox's own browser, and the sign-in done again on the form's page.
             linked = True
             if account.read_code is None:
                 return stop(NO_CODE, f"Workday asked to verify {account.email} by a link it mailed, and no mailbox is set up to read it.")
             try:
-                link = await account.read_code("workday", set(), link=True, host=urlsplit(page.get("url", "")).hostname or "")
+                link = await account.read_code("workday", set(), link=True, host=urlsplit(page.get("url", "")).hostname or "", open_link=True)
             except MailboxSignedOut:
                 return stop(MAILBOX_SIGNED_OUT, MAILBOX_SIGNED_OUT_WORDS)
             if not link:
                 return stop(NO_CODE, f"Workday asked to verify {account.email} by a link, and none came to the mailbox.")
-            back = page.get("url", "")
-            await act("browser_navigate", {"url": link})
-            await asyncio.sleep(3)
-            await act("browser_navigate", {"url": back})
+            # Opened in the mailbox's browser: the form's page is still on the sign-in form, signed in to again now.
             signed = False
-            page = await _first(session, FIRST_WAIT_S)
             continue
         elif stage == "email":
             if signed and NO_ACCOUNT.search(errors) and not created:
@@ -419,11 +415,14 @@ async def oracle(session: Any, account: Account, page: dict[str, Any] | None = N
 MAIL_HOSTS = {"gmail": "mail.google.com", "outlook": "outlook.live.com"}
 # The mailboxes as the reader opens them: where a search for recent mail goes, by the words searched.
 SEARCH = {
-    "gmail": lambda words: "https://mail.google.com/mail/u/0/#search/" + quote(f"newer_than:1h {words}", safe=""),
-    "outlook": lambda words: "https://outlook.live.com/mail/0/",
+    "gmail": lambda words, since="1h": "https://mail.google.com/mail/u/0/#search/" + quote(f"newer_than:{since} {words}", safe=""),
+    "outlook": lambda words, since="1h": "https://outlook.live.com/mail/0/",
 }
 # The words a site's mail is searched by: its sender's domain, else what its message says.
-SENDERS = {"workday": "{from:myworkday.com verification code}", "oracle": "{oraclecloud.com verification code pin}"}
+# Workday mails from each company's own address on workday.com (accenture@otp.workday.com, 2026-12-19) or myworkday.com.
+SENDERS = {"workday": "{from:workday.com from:myworkday.com}", "oracle": "{oraclecloud.com verification code pin}"}
+# How far back a link is looked for: one is mailed when the account is made, and the sign-in that needs it may come later.
+LINK_SINCE = "1d"
 # Any other site's mail: a recent message that names a code or a confirmation.
 ANY_SENDER = "{code verification verify passcode confirm activate}"
 # A confirmation link in a message: its address or its words say it verifies, confirms or activates.
@@ -433,6 +432,10 @@ OPEN_FIRST = {
     "gmail": "(() => { const row = document.querySelector('tr.zA'); if (row) row.click(); return !!row; })()",
     "outlook": "(() => { const row = document.querySelector('[role=option]'); if (row) row.click(); return !!row; })()",
 }
+# The first message a search shows, for a real click: Gmail often ignores a click its page's own script makes on a row.
+FIRST_ROW = {"gmail": "tr.zA", "outlook": "[role=option]"}
+# The text of the message opened: a code is often in its body only, not in the line the search shows of it.
+BODY = {"gmail": ".a3s", "outlook": '[aria-label="Message body"]'}
 LINKS = {
     "gmail": "Array.from(document.querySelectorAll('.a3s a[href]')).map(a => [a.href, (a.innerText || '').trim().slice(0, 60)])",
     "outlook": "Array.from(document.querySelectorAll('[aria-label=\"Message body\"] a[href]')).map(a => [a.href, (a.innerText || '').trim().slice(0, 60)])",
@@ -444,6 +447,22 @@ MAIL_WAIT_S = 150.0
 MAIL_POLL_S = 15.0
 # One reader at a time: every reader opens the same copy of the profile.
 MAIL_LOCK = asyncio.Lock()
+
+
+async def _open_first(session: Any, provider: str, tool_text: Callable[[Any], str]) -> bool:
+    """The newest message the search shows, opened: by a real click on its row, else by the page's script. Whether its body
+    is showing."""
+    clicked = not getattr(await session.call_tool("browser_click", {"selector": FIRST_ROW[provider]}), "isError", True)
+    if not clicked:
+        clicked = tool_text(await session.call_tool("browser_evaluate", {"expression": OPEN_FIRST[provider]})).strip() == "true"
+    if not clicked:
+        return False
+    for _ in range(10):
+        await asyncio.sleep(1)
+        shown = tool_text(await session.call_tool("browser_evaluate", {"expression": f"!!document.querySelector('{BODY[provider]}')"}))
+        if shown.strip() == "true":
+            return True
+    return False
 
 
 def link_in(links: list[Any], host: str, tried: set[str]) -> str:
@@ -468,11 +487,13 @@ def mailbox_reader(profile: Path, copy: Path, home: Path, provider: str) -> Code
     if provider not in SEARCH:
         return None
 
-    async def read(vendor: str, tried: set[str], link: bool = False, host: str = "") -> str:
+    async def read(vendor: str, tried: set[str], link: bool = False, host: str = "", open_link: bool = False) -> str:
+        # open_link: the link found is opened here, in the mailbox's own browser, not in the form's: a form's page that is
+        # left asks the person to confirm leaving it, and stops there.
         # Imported here: apply.py imports this module, and the browser server is its.
         from aihawk.apply import _address_now, _open_browser, _server, tool_text
 
-        url = SEARCH[provider](SENDERS.get(vendor, ANY_SENDER))
+        url = SEARCH[provider](SENDERS.get(vendor, ANY_SENDER), LINK_SINCE if link else "1h")
         async with MAIL_LOCK:
             shutil.rmtree(copy, ignore_errors=True)
             if profile.is_dir():
@@ -486,19 +507,26 @@ def mailbox_reader(profile: Path, copy: Path, home: Path, provider: str) -> Code
                         await asyncio.sleep(3)
                         if urlsplit(await _address_now(session)).hostname != MAIL_HOSTS[provider]:
                             raise MailboxSignedOut(provider)
-                        if link:
-                            opened = tool_text(await session.call_tool("browser_evaluate", {"expression": OPEN_FIRST[provider]}))
-                            if opened.strip() == "true":
-                                await asyncio.sleep(2)
-                                with contextlib.suppress(ValueError):
-                                    links = json.loads(tool_text(await session.call_tool("browser_evaluate", {"expression": LINKS[provider]})))
-                                    if isinstance(links, list) and (found := link_in(links, host, tried)):
-                                        return found
-                        else:
+                        if not link:
+                            # A code the search's own lines show: no message opened.
                             text = tool_text(await session.call_tool("browser_read_text", {"selector": "body"}))
                             fresh = [code for code in codes_in(text) if code not in tried]
                             if fresh:
                                 return fresh[0]
+                        if await _open_first(session, provider, tool_text):
+                            if link:
+                                with contextlib.suppress(ValueError):
+                                    links = json.loads(tool_text(await session.call_tool("browser_evaluate", {"expression": LINKS[provider]})))
+                                    if isinstance(links, list) and (found := link_in(links, host, tried)):
+                                        if open_link:
+                                            await session.call_tool("browser_navigate", {"url": found})
+                                            await asyncio.sleep(5)
+                                        return found
+                            else:
+                                body = tool_text(await session.call_tool("browser_read_text", {"selector": BODY[provider]}))
+                                fresh = [code for code in codes_in(body) if code not in tried]
+                                if fresh:
+                                    return fresh[0]
                         if time.monotonic() >= deadline:
                             return ""
                         await asyncio.sleep(MAIL_POLL_S)
